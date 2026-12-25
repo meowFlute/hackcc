@@ -67,13 +67,7 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then
             PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
           fi
-          PYTHON=python packaging/build.sh > log 2>&1 || {
-            cat log
-            # on the page of the run
-            echo "::error::$(tail -c 3000 log | sed 's/%/%25/g' | tr -d '\r' | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"
-            exit 1
-          }
-          cat log
+          PYTHON=python packaging/report.sh packaging/build.sh
 
       # As a user would: from the package, in a directory with a space in its name
       - name: Install and check
@@ -90,13 +84,7 @@ jobs:
             mkdir "$temp/a b" && unzip -q dist/*.zip -d "$temp/a b"
             bin=$(echo "$temp/a b"/*/bin) ;;
           esac
-          PYTHON=python packaging/check.sh "$bin" checked > log 2>&1 || {
-            cat log
-            # on the page of the run
-            echo "::error::$(tail -c 3000 log | sed 's/%/%25/g' | tr -d '\r' | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"
-            exit 1
-          }
-          cat log
+          PYTHON=python packaging/report.sh packaging/check.sh "$bin" checked
 
       - uses: actions/upload-artifact@v7
         with:

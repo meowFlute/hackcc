@@ -28,14 +28,14 @@ and address modes, is not used.
 - `<float.h>`, `<limits.h>`, `<stdarg.h>`, `<stddef.h>`, and `libhack`.
 - `--std=c89` is the strict mode. Without it, GNU extensions such as `//` comments and
   mixed declarations are accepted. `-w` hides warnings.
-- HackOS runs. At `-Os` it is 25,927 words.
+- HackOS runs. At `-Os` it is about 26,000 words.
+- Debug information: lines, functions, types, and where each variable is at every
+  instruction, also in optimized code. `hackdbg` and `hack-readelf` show it.
 
 ## Known gaps
 
-- `toolchain/tests/fuzz/fuzz.py` still finds programs that are compiled wrongly or not
-  at all.
-- Debug information has lines and functions but no variables, so `hackdbg` cannot show
-  locals, and three of the binutils tests fail.
+- An array or address of a member of a `const` struct is not itself taken as `const`, so
+  that assigning it to a plain pointer is not reported.
 - An identifier declared implicitly by a call stays visible after the block ends.
 - `hack-cc` accepts only `int main(void)`; the environment is freestanding.
 - `malloc` neither splits nor coalesces blocks.
@@ -53,8 +53,12 @@ these steps:
    be joined, such as `D=M`, `@x`, `M=D+1`.
 4. `alloc.c`: gives cells the words RAM[2..15], by how often they are used, and the rest
    places on the stack; `opt.c` then runs again.
-5. `emit.c`: writes the instructions, addressing the stack relative to `SP`. There is no
+5. `where.c`: finds where each variable is, for the debugger. `debug.c` collects the
+   variables and types, and describes the directives that carry them.
+6. `emit.c`: writes the instructions, addressing the stack relative to `SP`. There is no
    frame pointer, as the depth of the stack is known everywhere.
+
+`hostfloat.c` folds floating constants with the host's arithmetic.
 
 `-Os`: the driver also moves repeated instruction sequences into shared routines, lets a
 function pop its own arguments if all its calls are known, and compresses initial data.
@@ -64,6 +68,7 @@ function pop its own arguments if all its calls are known, and compresses initia
 - `make test` runs them, a few at a time.
 - `test_c89.py`: 166 programs that require a diagnostic, valid constructs, the minimum
   translation limits, semantics, and floating point compared with the host's.
+- `test_folding.py`: floating constant expressions, compared with the host's.
 - `fuzz/fuzz.py`: random programs, compared with a host model of the target's types.
 - `fuzz/locals.py`: variables seen by a debugger at `-O1` against those at `-O0`.
 

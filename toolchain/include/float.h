@@ -4,6 +4,10 @@
 /* float is IEEE binary32; double and long double are IEEE binary64. */
 #define FLT_ROUNDS 1
 #define FLT_RADIX 2
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
+#define FLT_EVAL_METHOD 0
+#define DECIMAL_DIG 17
+#endif
 
 #define FLT_MANT_DIG 24
 #define FLT_DIG 6

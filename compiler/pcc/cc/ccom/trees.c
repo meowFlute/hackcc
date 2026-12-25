@@ -929,6 +929,16 @@ c89warn(const char *what)
 }
 
 /*
+ * Complain about something that C99 does not have any more.
+ */
+void
+c99error(const char *what)
+{
+	if (cstd >= SC99)
+		uerror("C99 does not have %s", what);
+}
+
+/*
  * The type of an unsigned char in an expression, where int cannot hold all
  * its values
  */

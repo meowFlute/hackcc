@@ -498,6 +498,13 @@ defid2(NODE *q, int class, char *astr)
 	case STATIC:
 	case EXTDEF:
 	case EXTERN:
+		if (isdyn(p)) {
+			uerror("'%s' has a variable size but static storage",
+			    p->sname);
+			p->sdf = permalloc(MAXDF * sizeof *p->sdf);
+			for (i = 0; i < MAXDF; i++)
+				p->sdf[i].ddim = 1;
+		}
 		p->soffset = getlab();
 		/* FALLTHROUGH */
 	case USTATIC:
@@ -565,10 +572,10 @@ ftnend(void)
 	if (retlab != NOLAB && nerrors == 0) { /* inside a real function */
 		plabel(retlab);
 #ifndef NEWPARAMS
+		efcode();	/* may call: before the result is in registers */
 		if (cftnod)
 			ecomp(buildtree(FORCE, p1tcopy(cftnod), NIL));
 #endif
-		efcode(); /* struct return handled here */
 #ifdef NEWPARAMS
 		fun_leave();
 #endif
@@ -1428,6 +1435,7 @@ dynalloc(struct symtab *p, int *poff)
 		pol = buildtree(MUL, pol, n);
 		df++;
 	}
+	c89warn("arrays of variable size");
 	/* Create stack gap */
 	spalloc(tn, pol, tsize(t, 0, p->sss));
 }
@@ -1855,6 +1863,7 @@ typenode(NODE *p)
 		if (t == UNDEF) {
 			t = INT;
 			MODTYPE(tc.type, INT);
+			c99error("declarations without a type");
 		}
 		q =  mkty(tc.type, 0, 0);
 	}
@@ -2240,6 +2249,7 @@ gotolabel(char *name)
 		s->sclass = STATIC;
 	}
 	branch(s->soffset < 0 ? -s->soffset : s->soffset);
+	array_goto(s);
 }
 
 /*
@@ -2262,6 +2272,7 @@ deflabel(char *name, NODE *p)
 	if (s->soffset < 0)
 		s->soffset = -s->soffset;
 	plabel( s->soffset);
+	array_label(s);
 }
 
 struct symtab *

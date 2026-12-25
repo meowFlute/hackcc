@@ -50,6 +50,12 @@ RUNTIME_SOURCES = {
     "f_cmp.c": ["__hack_f64_cmp"],
     "f_int.c": ["__hack_f64_from_s32", "__hack_f64_from_u32",
                 "__hack_f64_to_32"],
+    "f_int64.c": ["__hack_f64_from_s64", "__hack_f64_from_u64",
+                  "__hack_f64_to_64", "__hack_i64_sticky"],
+    "i_mul.c": ["__hack_i64_mul"],
+    "i_div.c": ["__hack_i64_divu", "__hack_i64_divs", "__hack_i64_modu",
+                "__hack_i64_mods"],
+    "vla.c": ["__hack_vla"],
     "f_single.c": ["__hack_f32_widen_a", "__hack_f32_widen_b",
                    "__hack_f32_narrow"],
 }

@@ -648,6 +648,14 @@ inlinetree(struct symtab *sp, P1ND *f, P1ND *ap)
 	return rp;
 }
 
+/* The function being saved needs its beginning and end: it cannot be copied. */
+void
+inline_never(void)
+{
+	if (isinlining)
+		cifun->flags &= ~CANINL;
+}
+
 void
 inline_args(struct symtab **sp, int nargs)
 {

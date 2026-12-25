@@ -318,6 +318,7 @@ external_def:	   noinitdcl funtype kr_args compoundstmt { fend(); }
 noinitdcl:	  {
 			$<nodep>$ = mkty(INT, 0, 0);
 			warner(Wimplicit_int);
+			c99error("functions without a type");
 		}
 		;
 
@@ -438,10 +439,8 @@ ecq:		   maybe_r { $$ = bcon(NOOFFSET); }
 		|  r '*' { $$ = bcon(NOOFFSET); }
 		;
 
-r:		  C_QUALIFIER {
-			if ($1 != 0)
-				uerror("bad qualifier");
-		}
+r:		  C_QUALIFIER { }
+		|  r C_QUALIFIER { }
 		;
 
 c:		  C_CLASS {
@@ -558,7 +557,7 @@ ib2:		   { }
 		;
 
 maybe_r:	   { }
-		|  C_QUALIFIER { }
+		|  r { }
 		;
 
 /*
@@ -997,6 +996,9 @@ statement:	   e ';' { ecomp(eve($1)); symclear(blevel); }
 			    cftnsp->stype != VOID+FTN) {
 				/* legal in C89 (constraint is C99);
 				 * common in K&R code */
+				if (cstd >= SC99)
+					uerror("return value required");
+				else
 					werror("return value required");
 			}
 			rch:
@@ -1029,6 +1031,14 @@ statement:	   e ';' { ecomp(eve($1)); symclear(blevel); }
 					q->n_type -= (FIMAG-FLOAT);
 			}
 #endif
+			if (p->n_type == VOID && q->n_type != VOID) {
+				if (cstd >= SC99)
+					uerror("return with a value in a void "
+					    "function");
+				else
+					werror("return with a value in a void "
+					    "function");
+			}
 			p = buildtree(RETURN, p, q);
 			if (p->n_type == VOID) {
 				ecomp(p->n_right);
@@ -1565,6 +1575,7 @@ struct swdef {
 	int nents;		/* # of entries in list */
 	int num;		/* Node value will end up in */
 	TWORD type;		/* Type of switch expression */
+	int scope;		/* The array of variable size around it */
 } *swpole;
 
 /*
@@ -1585,6 +1596,7 @@ addcase(P1ND *p)
 		uerror("case not in switch");
 		return;
 	}
+	check_jump(swpole->scope, array_scope());
 
 	if (DEUNSIGN(swpole->type) != DEUNSIGN(p->n_type)) {
 		val = glval(p);
@@ -1645,8 +1657,10 @@ adddef(void)
 		uerror("default not inside switch");
 	else if (swpole->deflbl != 0)
 		uerror("duplicate default in switch");
-	else
+	else {
+		check_jump(swpole->scope, array_scope());
 		plabel( swpole->deflbl = getlab());
+	}
 }
 
 static void
@@ -1659,6 +1673,7 @@ swstart(int num, TWORD type)
 	sw->next = swpole;
 	sw->num = num;
 	sw->type = type;
+	sw->scope = array_scope();
 	swpole = sw;
 }
 
@@ -2479,6 +2494,9 @@ eve(P1ND *p)
 				p1->n_sp = sp;
 				p1->n_ap = NULL;
 				defid(p1, EXTERN);
+				if (cstd >= SC99)
+					uerror("function '%s' is not declared",
+					    sp->sname);
 			}
 			p1nfree(p1);
 #ifdef GCC_COMPAT

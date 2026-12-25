@@ -78,8 +78,10 @@ type_name(char *s, char *end, TWORD t, union dimfun *df, struct ssdesc *ss)
 	case CHAR: *s++ = 'c'; break;
 	case UCHAR: *s++ = 'C'; break;
 	case UNSIGNED: case USHORT: case BOOL: *s++ = 'I'; break;
-	case LONG: case LONGLONG: *s++ = 'l'; break;
-	case ULONG: case ULONGLONG: *s++ = 'L'; break;
+	case LONG: *s++ = 'l'; break;
+	case ULONG: *s++ = 'L'; break;
+	case LONGLONG: *s++ = 'q'; break;
+	case ULONGLONG: *s++ = 'Q'; break;
 	case FLOAT: *s++ = 'f'; break;
 	case DOUBLE: case LDOUBLE: *s++ = 'd'; break;
 	case STRTY:
@@ -267,7 +269,11 @@ stabs_rbrac(int level)
 			continue;
 		if (level > 2)
 			v->last = lineno;
-		v->type = strdup(type_of(sp->stype, sp->sdf, sp->sss));
+		/* An array of variable size is known by the address of its
+		 * first element. */
+		v->type = strdup(sp->sflags & SDYNARRAY ?
+		    type_of(INCREF(DECREF(DECREF(sp->stype))), sp->sdf + 1,
+		    sp->sss) : type_of(sp->stype, sp->sdf, sp->sss));
 		if (sp->sclass == STATIC)
 			v->symbol = strdup(data_symbol(sp));
 		else if (sp->sflags & STNODE)

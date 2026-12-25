@@ -2976,6 +2976,8 @@ setup_predef(FILE *fp)
 
 	if (tflag == 0)
 		pdef("__STDC__", "1");
+	if (cstd >= SC99)
+		pdef("__STDC_HOSTED__", "0");
 	for (i = 0; cppadd[i]; i++) {
 		if ((s = strchr(cppadd[i], '=')) != NULL)
 			*s++ = 0;

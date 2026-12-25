@@ -97,8 +97,8 @@ A caller that needs a caller-clobbered value after a call must save it.
 | RAM[14..15] | Register variables | **yes** |
 
 The words of a `long` or `float` variable are placed one by one: in any two of the
-register variables, on the stack, or one here and one there. `double`, aggregates and
-variables whose address is taken are always in memory.
+register variables, on the stack, or one here and one there. `double`, `long long`,
+aggregates and variables whose address is taken are always in memory.
 
 ### Private helpers
 
@@ -107,6 +107,20 @@ copies and indirect calls use the assembly helpers in
 `toolchain/runtime/hack_rt.s`. They take their return address in `D` and
 operands in RAM[2..4] and RAM[9], and clobber only RAM[2..4], RAM[9] and
 RAM[13]; register variables survive. That file documents each interface.
+
+64-bit integers are computed in the accumulators of the floating-point code,
+`__hack_v_fa` and `__hack_v_fb`: both operands are copied there, a helper is called,
+and the result is in the first.
+
+### Arrays of variable size
+
+They are blocks of the heap, not of the stack, since `SP` must have a depth that is known
+to the compiler. `__hack_vla(last, keep, size)` in `toolchain/runtime/vla.c` makes one;
+each has the address of the one that the same call of the function made before. `keep` is
+the innermost array still in scope where the declaration is: the newer ones are freed
+first, so a loop does not fill the heap, however a turn of it ends. The function frees
+all of them when it returns. If there is no memory, the program stops in an endless loop
+there.
 
 ## 3. C types, representation, and `sizeof`
 
@@ -122,6 +136,8 @@ lowest address. Integer types have no padding bits.
 | `unsigned short`, `unsigned int` | 1 | 0..65535 |
 | `long` | 2 | Signed two's complement, -2147483648..2147483647 |
 | `unsigned long` | 2 | 0..4294967295 |
+| `long long` | 4 | Signed two's complement, 64 bits; not in C89 |
+| `unsigned long long` | 4 | 0..2^64 - 1; not in C89 |
 | `float` | 2 | IEEE 754 binary32 |
 | `double`, `long double` | 4 | IEEE 754 binary64; same representation |
 | Object/data pointer | 1 | 16-bit RAM word address |
@@ -136,7 +152,8 @@ representations and precision.
 ### Integer ranks and promotions
 
 Ranks are ordered `char`/`signed char`/`unsigned char` < `short`/`unsigned
-short` < `int`/`unsigned int` < `long`/`unsigned long`. Each signed type and
+short` < `int`/`unsigned int` < `long`/`unsigned long` <
+`long long`/`unsigned long long`. Each signed type and
 its corresponding unsigned type have the same rank; plain `char` has the rank
 of `signed char`/`unsigned char`. The rank of `enum` is the rank of its
 compatible `int` type.
@@ -338,7 +355,8 @@ physical push order does not impose a C evaluation-order guarantee.
 ### Aggregate arguments and results
 
 Struct and union arguments are passed by value as contiguous object-representation
-word copies. All struct/union results and four-word binary64 results use a
+word copies. All struct/union results and results of four words (`double`,
+`long double`, `long long`) use a
 caller-allocated hidden destination pointer, physically pushed after explicit
 arguments. There are no small-aggregate register-return exceptions.
 

@@ -27,6 +27,8 @@ static int temp_base, ntemps;
 #define ISWORD(t)	((t) < LONG || (t) > BTMASK)
 #define ISLONG(t)	((t) == LONG || (t) == ULONG)
 #define ISDOUBLE(t)	((t) == DOUBLE || (t) == LDOUBLE)
+#define ISQUAD(t)	((t) == LONGLONG || (t) == ULONGLONG)
+#define INMEMORY(t)	(ISDOUBLE(t) || ISQUAD(t))	/* of four words */
 #define ISFLT(t)	((t) == FLOAT || ISDOUBLE(t))
 #define ISCONST(p)	((p)->n_op == ICON && (p)->n_name[0] == 0)
 #define VALUE(p)	((int)(short)getlval(p))
@@ -244,7 +246,7 @@ temp_cells(int n, int *lo, int *hi)
 static int
 words(TWORD t)
 {
-	return ISDOUBLE(t) ? 4 : ISLONG(t) || t == FLOAT ? 2 : 1;
+	return INMEMORY(t) ? 4 : ISLONG(t) || t == FLOAT ? 2 : 1;
 }
 
 static NODE *
@@ -313,8 +315,18 @@ tidy(NODE *p)
 			q->n_type = p->n_type;
 			return q;
 		}
-		/* Only the low words matter for the low word of these. */
-		if (ISWORD(p->n_type) && ISLONG(q->n_type)) {
+		if (ISQUAD(p->n_type) && ISQUAD(q->n_type)) {
+			l = q->n_op;
+			if (l == RS || l == DIV || l == MOD || l == ASSIGN ||
+			    ((dope[l] & CALLFLG)))
+				return p;
+			q->n_type = p->n_type;
+			return q;
+		}
+		/* Only the low words matter for the low words of these. */
+		if ((ISWORD(p->n_type) && ISLONG(q->n_type)) ||
+		    (words(p->n_type) < 4 && !ISFLT(p->n_type) &&
+		    ISQUAD(q->n_type))) {
 			switch (q->n_op) {
 			case PLUS: case MINUS: case MUL: case AND: case OR:
 			case ER:
@@ -327,14 +339,21 @@ tidy(NODE *p)
 				q->n_type = p->n_type;
 				return tidy(q);
 			case SCONV:
-				if (ISWORD(q->n_left->n_type)) {
+				if (ISWORD(q->n_left->n_type) ||
+				    ISLONG(q->n_left->n_type)) {
 					q->n_type = p->n_type;
 					return tidy(q);
 				}
 				break;
 			case ICON:
-				if (ISCONST(q))
+				if (ISWORD(p->n_type) && ISCONST(q))
 					setlval(q, VALUE(q));
+				else if (ISCONST(q))
+					setlval(q, p->n_type == ULONG ?
+					    getlval(q) & 0xffffffff :
+					    (int)getlval(q));
+				else if (!ISWORD(p->n_type))
+					break;
 				q->n_type = p->n_type;
 				return q;
 			}
@@ -559,6 +578,8 @@ static void call(NODE *, NODE *result);
 static void split(NODE *, NODE **lo, NODE **hi);
 static void float_to_a(NODE *);
 static NODE *location(NODE *);
+static NODE *words_of(NODE *);
+static void to_a(NODE *);
 static void copy_words(NODE *to, NODE *from, int n);
 
 /* Compute into A for sure: gen() for TO_A may leave nothing to do. */
@@ -869,6 +890,10 @@ gen(NODE *p, int dest)
 			help("__hack_ftoi", 0);
 			load(O_SYM, 0, "__hack_v_fa");
 			op(dest, C_A + C_MEM);
+			return;
+		}
+		if (ISQUAD(l->n_type)) {
+			gen(mem(words_of(l), ISVOL(l->n_qual)), dest);
 			return;
 		}
 		split(l, &lo, &hi);
@@ -1203,8 +1228,8 @@ split(NODE *p, NODE **lo, NODE **hi)
 		label(n);
 		return;
 	}
-	if (ISDOUBLE(p->n_type))
-		cerror("split double");
+	if (INMEMORY(p->n_type))
+		cerror("split: four words");
 	switch (p->n_op) {
 	case ICON:
 		*lo = con((int)getlval(p));
@@ -1301,6 +1326,12 @@ split(NODE *p, NODE **lo, NODE **hi)
 			load(O_SYM, 1, "__hack_v_fa");
 			op(TO_D, C_A + C_MEM);
 			store((*hi)->n_rval);
+			return;
+		}
+		if (ISQUAD(l->n_type)) {
+			t = words_of(l);
+			*lo = mem(t, ISVOL(l->n_qual));
+			*hi = mem(plus(t, 1), ISVOL(l->n_qual));
 			return;
 		}
 		split(l, lo, hi);
@@ -1441,7 +1472,8 @@ split(NODE *p, NODE **lo, NODE **hi)
 	assign(*hi, cell(3), 0);
 }
 
-/* Floating point: in the accumulators __hack_v_fa and __hack_v_fb */
+/* Floating point and 64-bit integers: in the accumulators __hack_v_fa and
+ * __hack_v_fb */
 
 static NODE *
 accumulator(int b, int n)
@@ -1453,11 +1485,53 @@ accumulator(int b, int n)
 	return p;
 }
 
-/* The address where the double p is, or is put. */
+/* Is p a 64-bit constant, or an integer of one or two words made 64 bits? */
+static int
+is_small(NODE *p)
+{
+	return ISQUAD(p->n_type) && (p->n_op == ICON || ((p->n_op == SCONV ||
+	    p->n_op == PCONV) && !ISFLT(p->n_left->n_type) &&
+	    !ISQUAD(p->n_left->n_type)));
+}
+
+/* The four words of such a p, until the next assignment */
+static void
+extend(NODE *p, NODE **w)
+{
+	NODE *t;
+	TWORD from;
+	int i;
+
+	if (p->n_op == ICON) {
+		for (i = 0; i < 4; i++)
+			w[i] = con(ISCONST(p) || i == 0 ?
+			    (int)(getlval(p) >> 16 * i) : 0);
+		if (!ISCONST(p)) {
+			w[0] = copy(p);
+			w[0]->n_type = INT;
+		}
+		return;
+	}
+	p = p->n_left;
+	from = p->n_type;
+	split(p, &w[0], &w[1]);
+	w[2] = w[1];
+	if (from == ULONG)
+		w[2] = con(0);
+	else if (from == LONG) {
+		settle(&w[0], &w[1]);
+		split(w[1], &t, &w[2]);
+		w[1] = t;
+	}
+	w[3] = w[2];
+}
+
+/* The address where p, a value of four words, is or is put. */
 static NODE *
 location(NODE *p)
 {
 	NODE *q;
+	int i;
 
 	switch (p->n_op) {
 	case NAME:
@@ -1478,7 +1552,18 @@ location(NODE *p)
 			copy_words(q, location(p->n_right), 4);
 			return q;
 		}
-		float_to_a(p->n_right);
+		if (is_small(p->n_right)) {
+			NODE *w[4];
+
+			if (easy(q) >= HARD || easy(plus(q, 3)) >= HARD)
+				q = keep(q);
+			extend(p->n_right, w);
+			settle(&w[0], &w[1]);
+			for (i = 0; i < 4; i++)
+				assign(mem(plus(q, i), 0), w[i], 0);
+			return q;
+		}
+		to_a(p->n_right);
 		gen(q, TO_D);
 		store(2);
 		help("__hack_fsta", 1 << 2);
@@ -1490,7 +1575,7 @@ location(NODE *p)
 		call(p, q);
 		return q;
 	}
-	float_to_a(p);
+	to_a(p);
 	q = place(frame_size);
 	frame_size += 4;
 	gen(q, TO_D);
@@ -1499,11 +1584,21 @@ location(NODE *p)
 	return q;
 }
 
+/* The address of p, a 64-bit integer, such that all of its words are easy */
+static NODE *
+words_of(NODE *p)
+{
+	NODE *q = location(p);
+
+	return easy(q) >= HARD || easy(plus(q, 3)) >= HARD || !pure(q, 1) ?
+	    keep(q) : q;
+}
+
 /* Does computing p need the accumulators? */
 static int
 has_float(NODE *p)
 {
-	return ISFLT(p->n_type) ||
+	return ISFLT(p->n_type) || ISQUAD(p->n_type) ||
 	    (optype(p->n_op) != LTYPE && has_float(p->n_left)) ||
 	    (optype(p->n_op) == BITYPE && has_float(p->n_right));
 }
@@ -1538,11 +1633,20 @@ load_float(NODE *p, int b)
 static void
 load_both(NODE *l, NODE *r)
 {
-	NODE *t;
+	NODE *t, *w[4];
+	int i;
 
 	if (is_leaf(r)) {
-		float_to_a(l);
+		to_a(l);
 		load_float(r, 1);
+		return;
+	}
+	if (is_small(r) && (r->n_op == ICON ||
+	    (pure(r, 0) && !has_float(r->n_left)))) {
+		to_a(l);
+		extend(r, w);
+		for (i = 0; i < 4; i++)
+			assign(accumulator(1, i), w[i], 0);
 		return;
 	}
 	if (r->n_type == FLOAT) {	/* a double holds it as well */
@@ -1552,10 +1656,74 @@ load_both(NODE *l, NODE *r)
 	t = location(r);
 	if (t->n_op != ICON && t->n_op != OREG)
 		t = keep(t);
-	float_to_a(l);
+	to_a(l);
 	gen(t, TO_D);
 	store(2);
 	help("__hack_fldb", 1 << 2);
+}
+
+static NODE *
+quad(NODE *p)
+{
+	return ISQUAD(p->n_type) ? p : node(SCONV, ISUNSIGNED(p->n_type) ?
+	    ULONGLONG : LONGLONG, p, NULL);
+}
+
+/* Compute p, a 64-bit integer, into the first accumulator. */
+static void
+quad_to_a(NODE *p)
+{
+	NODE *l = p->n_left, *r = p->n_right, *w[4];
+	int i, uns = p->n_type == ULONGLONG;
+	char *name;
+
+	if (is_small(p)) {
+		extend(p, w);
+		for (i = 0; i < 4; i++)
+			assign(accumulator(0, i), w[i], 0);
+		return;
+	}
+	switch (p->n_op) {
+	case SCONV:
+		to_a(l);
+		if (ISFLT(l->n_type))
+			help("__hack_fto64", 0);
+		return;
+	case COMPL:
+		quad_to_a(quad(l));
+		for (i = 0; i < 4; i++)
+			assign(accumulator(0, i), node(COMPL, INT,
+			    accumulator(0, i), NULL), 0);
+		return;
+	case UMINUS:
+		quad_to_a(quad(l));
+		help("__hack_neg64", 0);
+		return;
+	case LS: case RS:
+		if (!ISWORD(r->n_type))
+			r = tidy(node(SCONV, INT, r, NULL));
+		if (easy(r) >= HARD || !pure(r, 0))
+			r = keep(r);
+		quad_to_a(quad(l));
+		gen(r, TO_D);
+		store(2);
+		help(p->n_op == LS ? "__hack_shl64" : uns ? "__hack_shru64" :
+		    "__hack_shrs64", 1 << 2);
+		return;
+	case PLUS: name = "__hack_add64"; break;
+	case MINUS: name = "__hack_sub64"; break;
+	case AND: name = "__hack_and64"; break;
+	case OR: name = "__hack_or64"; break;
+	case ER: name = "__hack_xor64"; break;
+	case MUL: name = "__hack_mul64"; break;
+	case DIV: name = uns ? "__hack_divu64" : "__hack_divs64"; break;
+	case MOD: name = uns ? "__hack_modu64" : "__hack_mods64"; break;
+	default:
+		load_float(p, 0);
+		return;
+	}
+	load_both(quad(l), quad(r));
+	help(name, 0);
 }
 
 /* Compute p, of any type, into the first accumulator as a double. */
@@ -1564,6 +1732,12 @@ float_to_a(NODE *p)
 {
 	NODE *lo, *hi, *l = p->n_left;
 
+	if (ISQUAD(p->n_type)) {
+		quad_to_a(p);
+		help(p->n_type == ULONGLONG ? "__hack_ffromu64" :
+		    "__hack_ffroms64", 0);
+		return;
+	}
 	if (!ISFLT(p->n_type)) {
 		split(p, &lo, &hi);
 		assign(accumulator(0, 0), lo, 0);
@@ -1573,6 +1747,14 @@ float_to_a(NODE *p)
 	}
 	switch (p->n_op) {
 	case SCONV:
+		if (p->n_type == FLOAT && ISQUAD(l->n_type)) {
+			/* The double between must not round it. */
+			quad_to_a(l);
+			help("__hack_fsticky64", 0);
+			help(l->n_type == ULONGLONG ? "__hack_ffromu64" :
+			    "__hack_ffroms64", 0);
+			break;
+		}
 		float_to_a(l);
 		if (p->n_type == FLOAT && l->n_type != FLOAT)
 			break;
@@ -1597,6 +1779,15 @@ float_to_a(NODE *p)
 	/* Round to single precision. */
 	help("__hack_fnarrow", 0);
 	help("__hack_fwidea", 0);
+}
+
+static void
+to_a(NODE *p)
+{
+	if (ISQUAD(p->n_type))
+		quad_to_a(p);
+	else
+		float_to_a(p);
 }
 
 /* Copy n words between two addresses. */
@@ -1856,6 +2047,25 @@ branch_on(NODE *p, int target)
 		jump(negated ? 7 - j : j, target);
 		return;
 	}
+	if (ISQUAD(l->n_type) || ISQUAD(r->n_type)) {
+		l = quad(l);
+		r = quad(r);
+		if (ISCONST(r) && getlval(r) == 0 && (o == LT || o == GE ||
+		    o == EQ || o == NE)) {
+			t = words_of(l);
+			al = mem(plus(t, 3), 0);
+			for (n = 0; n < 3 && (o == EQ || o == NE); n++)
+				al = node(OR, INT, al, mem(plus(t, n), 0));
+			compare(o, al, con(0), target);
+			return;
+		}
+		load_both(l, r);
+		help(o >= ULE ? "__hack_cmpu64" : "__hack_cmps64", 0);
+		o = o >= ULE ? o - (ULE - LE) : o;
+		jump(o == EQ ? JEQ : o == NE ? JNE : o == LT ? JLT :
+		    o == LE ? JLE : o == GT ? JGT : JGE, target);
+		return;
+	}
 	/* long */
 	if (ISCONST(r) && getlval(r) == 0 && (o == LT || o == GE)) {
 		split(l, &al, &ah);
@@ -1902,6 +2112,20 @@ choose(NODE *p)
 	v = zalloc((n + 1) * sizeof *v);
 	for (i = n, q = p->n_right; q->n_op == CM; q = q->n_left)
 		v[--i] = q->n_right;
+	if (ISQUAD(x->n_type)) {
+		q = words_of(x);
+		for (i = 0; i < n; i++) {
+			int next = new_label();
+
+			for (k = 0; k < 4; k++)
+				compare(k < 3 ? NE : EQ, mem(plus(q, k), 0),
+				    con((int)(getlval(v[i]) >> 16 * k)),
+				    k < 3 ? next : (int)v[i]->n_rval);
+			label(next);
+		}
+		jump(JMP, other);
+		return;
+	}
 	if (!ISWORD(x->n_type)) {
 		for (i = 0; i < n; i++) {
 			int next = new_label();
@@ -1998,7 +2222,7 @@ statement(NODE *p)
 			assign(cell(13), l, 0);
 		return;
 	case CALL: case UCALL:
-		if (!ISDOUBLE(t)) {
+		if (!INMEMORY(t)) {
 			if (strcmp(l->n_name, "__va_start"))
 				call(p, NULL);
 			return;
@@ -2021,7 +2245,7 @@ statement(NODE *p)
 		statement(l);
 		return;
 	}
-	if (ISDOUBLE(t))
+	if (INMEMORY(t))
 		location(p);
 	else if (words(t) == 2) {
 		split(p, &lo, &hi);
@@ -2047,7 +2271,7 @@ count(NODE *p, int assigned)
 			t->defs++;
 		else
 			t->uses++;
-		if (ISDOUBLE(p->n_type) && t->place < 0) {
+		if (INMEMORY(p->n_type) && t->place < 0) {
 			t->place = frame_size;
 			frame_size += 4;
 		}
@@ -2236,6 +2460,16 @@ function(struct interpass_prolog *pro, struct interpass_prolog *epi)
 	for (i = 0; i < nstmts; i++)
 		if (stmts[i]->type == IP_NODE)
 			count(stmts[i]->ip_node, 0);
+	/* bfcode() clears one in case there are arrays of variable size. */
+	for (i = 0; i < nstmts; i++) {
+		NODE *p = stmts[i]->ip_node;
+
+		if (stmts[i]->type == IP_NODE && p->n_op == ASSIGN &&
+		    p->n_left->n_op == TEMP && ISCONST(p->n_right) &&
+		    temp(p->n_left)->uses == 0 && temp(p->n_left)->defs == 1 &&
+		    ISWORD(p->n_type) && variable(p->n_left) == 0)
+			stmts[i]->ip_node = con(0);
+	}
 	if (hack_opt)
 		forward();
 	for (i = 0; hack_debug && i < nstmts; i++)

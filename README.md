@@ -1,6 +1,6 @@
 # hackcc
 
-A C89 compiler, assembler and binary utilities for the Hack computer of
+A C89 and C99 compiler, assembler and binary utilities for the Hack computer of
 [nand2tetris](https://www.nand2tetris.org/): 16-bit words, 32K of ROM, two registers.
 
 | | |

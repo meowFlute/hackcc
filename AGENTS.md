@@ -1,6 +1,6 @@
 # hackcc — notes for agents
 
-A C89 compiler, assembler, linker and binutils for the Hack computer of nand2tetris
+A C89 and C99 compiler, assembler, linker and binutils for the Hack computer of nand2tetris
 (16-bit words, word-addressed RAM, 32K words of ROM, registers A and D). The owner
 prefers **C**; the driver and assembler are Python.
 
@@ -74,7 +74,8 @@ Things that have caused bugs:
 ## After a change
 
 1. `make test`.
-2. Back end changed: `toolchain/tests/fuzz/fuzz.py -t 300 -j 4 -s NEW_SEED --keep DIR`, and
+2. Back end changed: `toolchain/tests/fuzz/fuzz.py -t 300 -j 4 -s NEW_SEED --keep DIR`, the same
+   with `-w` for programs with `long long`, and
    `fuzz/locals.py` for debug information. Do not rebuild meanwhile: they use the
    compiler in place.
 3. For a failure: `fuzz/shrink.py DIR/sSEED`. Fix it, add a small test to

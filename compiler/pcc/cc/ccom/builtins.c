@@ -58,7 +58,8 @@ builtin_alloca(const struct bitable *bt, P1ND *a)
 
 	t = tempnode(0, VOID|PTR, 0, 0);
 	u = tempnode(regno(t), VOID|PTR, 0, 0);
-	spalloc(t, a, SZCHAR);
+	uerror("alloca is not supported");
+	ecomp(buildtree(ASSIGN, t, a));
 	return u;
 }
 

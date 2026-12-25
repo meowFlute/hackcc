@@ -88,12 +88,15 @@ void defalign(int al) { }
 void
 infld(CONSZ off, int fsz, CONSZ val)
 {
-	if (nbits + fsz > SZINT)
-		flush_bits();
-	bits |= (unsigned)(val & SZMASK(fsz)) << nbits;
-	nbits += fsz;
-	if (nbits == SZINT)
-		flush_bits();
+	int n;
+
+	for (; fsz > 0; fsz -= n, val >>= n) {	/* a part for each word */
+		n = SZINT - nbits < fsz ? SZINT - nbits : fsz;
+		bits |= (unsigned)(val & SZMASK(n)) << nbits;
+		nbits += n;
+		if (nbits == SZINT)
+			flush_bits();
+	}
 }
 
 void
@@ -192,8 +195,6 @@ ctype(TWORD type)
 	case SHORT: MODTYPE(type, INT); break;
 	case USHORT: MODTYPE(type, UNSIGNED); break;
 	case LDOUBLE: MODTYPE(type, DOUBLE); break;
-	case LONGLONG: MODTYPE(type, LONG); break;
-	case ULONGLONG: MODTYPE(type, ULONG); break;
 	}
 	return type;
 }
@@ -252,7 +253,8 @@ clocal(P1ND *p)
 	case FORCE:
 		/* bfcode() made such results go through the hidden pointer. */
 		if (p->n_type == STRTY || p->n_type == UNIONTY ||
-		    p->n_type == DOUBLE) {
+		    p->n_type == DOUBLE || p->n_type == LONGLONG ||
+		    p->n_type == ULONGLONG) {
 			p1tfree(p);
 			p = bcon(0);
 		}
@@ -288,19 +290,126 @@ int andable(P1ND *p) { return 1; }
 int
 cisreg(TWORD t)
 {
-	return t != DOUBLE && t != LDOUBLE;
+	return t != DOUBLE && t != LDOUBLE && t != LONGLONG && t != ULONGLONG;
 }
 
+/*
+ * Arrays of variable size are on the heap. __hack_vla(last, keep, n) in the
+ * runtime makes one: `last` is the newest one that this call of the function
+ * has. Those newer than `keep`, the innermost one that is still in scope, are
+ * freed first: so it does not matter how their blocks were left.
+ */
+static int newest;		/* a temporary: the address of that array */
+static int has_arrays;
+static struct { int temp, level, outer; } arrays[100];
+static int narrays, inner;	/* from 1; the innermost one in scope, or 0 */
+
+/* The labels and gotos of the function, and the array they are in the scope of */
+static struct { struct symtab *label; int scope, line, is_goto; } *jumps;
+static int njumps, maxjumps;
+
+int array_scope(void) { return inner; }
+
+/* Control may leave the scope of an array, but only enter by its declaration. */
 void
-spalloc(P1ND *t, P1ND *p, OFFSZ off)
+check_jump(int from, int to)
 {
-	uerror("arrays of variable size are not supported");
+	while (from && from != to)
+		from = arrays[from].outer;
+	if (from != to)
+		uerror("jump into the scope of an array of variable size");
+}
+
+static void
+add_jump(struct symtab *label, int is_goto)
+{
+	if (njumps == maxjumps)
+		jumps = xrealloc(jumps, (maxjumps += 50) * sizeof *jumps);
+	jumps[njumps].label = label;
+	jumps[njumps].scope = inner;
+	jumps[njumps].line = lineno;
+	jumps[njumps++].is_goto = is_goto;
+}
+
+void array_label(struct symtab *sp) { add_jump(sp, 0); }
+void array_goto(struct symtab *sp) { add_jump(sp, 1); }
+
+static void
+check_jumps(void)
+{
+	int i, j, line = lineno;
+
+	for (i = 0; has_arrays && i < njumps; i++)
+		for (j = 0; jumps[i].is_goto && j < njumps; j++)
+			if (!jumps[j].is_goto &&
+			    jumps[j].label == jumps[i].label) {
+				lineno = jumps[i].line;
+				check_jump(jumps[i].scope, jumps[j].scope);
+			}
+	lineno = line;
+	njumps = 0;
+}
+
+static P1ND *
+array_call(P1ND *keep, P1ND *n)
+{
+	static struct symtab *sp;
+	P1ND *a;
+
+	if (sp == NULL) {
+		sp = permalloc(sizeof *sp);
+		memset(sp, 0, sizeof *sp);
+		sp->sname = "__hack_vla";
+		sp->sclass = EXTERN;
+		sp->stype = INCREF(INT) == (PTR|INT) ?
+		    (PTR << TSHIFT) + FTN + INT : 0;
+		sp->sdf = permalloc(sizeof *sp->sdf);
+		memset(sp->sdf, 0, sizeof *sp->sdf);
+	}
+	a = block(CM, tempnode(newest, PTR|INT, 0, 0), keep, INT, 0, 0);
+	a = block(CM, a, n, INT, 0, 0);
+	return buildtree(CALL, nametree(sp), a);
+}
+
+/* Make the array whose address is t, with p objects of `size` bits. */
+void
+spalloc(P1ND *t, P1ND *p, OFFSZ size)
+{
+	int temp = regno(t);
+	P1ND *keep;
+
+	end_of_scope(blevel);
+	keep = inner ? tempnode(arrays[inner].temp, PTR|INT, 0, 0) : bcon(0);
+	if (narrays == 99)
+		uerror("too many arrays of variable size");
+	else {
+		arrays[++narrays].temp = temp;
+		arrays[narrays].level = blevel;
+		arrays[narrays].outer = inner;
+		inner = narrays;
+	}
+	has_arrays = 1;
+	inline_never();
+	p = buildtree(MUL, p, xbcon(size / SZCHAR, NULL, UNSIGNED));
+	ecomp(buildtree(ASSIGN, tempnode(newest, PTR|INT, 0, 0),
+	    array_call(keep, p)));
+	ecomp(buildtree(ASSIGN, t, makety(tempnode(newest, PTR|INT, 0, 0),
+	    t->n_td)));
+}
+
+/* A block ended: later ones at its level cannot see its arrays. */
+void
+end_of_scope(int level)
+{
+	while (inner && arrays[inner].level > level)
+		inner = arrays[inner].outer;
 }
 
 static int
 hidden_result(TWORD t)
 {
-	return t == STRTY || t == UNIONTY || t == DOUBLE;
+	return t == STRTY || t == UNIONTY || t == DOUBLE || t == LONGLONG ||
+	    t == ULONGLONG;
 }
 
 void
@@ -336,6 +445,10 @@ bfcode(struct symtab **sp, int cnt)
 		*cftnod->n_left = *n->n_left;
 		p1tfree(n);
 	}
+	n = tempnode(0, PTR|INT, 0, 0);
+	newest = regno(n);
+	has_arrays = narrays = inner = njumps = 0;
+	ecomp(buildtree(ASSIGN, n, bcon(0)));
 	if (xtemps == 0)
 		return;
 	for (i = 0; i < cnt; i++) {
@@ -356,7 +469,14 @@ bfcode(struct symtab **sp, int cnt)
 	}
 }
 
-void efcode(void) { }
+/* The function ends; its result is not in registers yet. */
+void
+efcode(void)
+{
+	check_jumps();
+	if (has_arrays)
+		ecomp(array_call(bcon(0), bcon(0)));
+}
 void bjobcode(void) { }
 void ejobcode(int flag) { flush_bits(); }
 

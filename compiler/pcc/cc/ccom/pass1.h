@@ -226,6 +226,13 @@ extern	int bdebug, ddebug, edebug, idebug, ndebug;
 extern	int odebug, pdebug, sdebug, tdebug, xdebug;
 
 void c89warn(const char *);
+void c99error(const char *);
+void inline_never(void);
+int array_scope(void);
+void check_jump(int from, int to);
+void array_label(struct symtab *);
+void array_goto(struct symtab *);
+void end_of_scope(int);		/* target.c */
 enum cstd { STRAD, SC89, SGNU89, SC99, SGNU99, SC11, SGNU11, };
 extern enum cstd cstd;
 

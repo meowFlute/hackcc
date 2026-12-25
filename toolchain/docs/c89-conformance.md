@@ -18,7 +18,7 @@ suite has been run, so conformance is not claimed.
 The strict profile is `hack-cc --std=c89`. See
 [the implementation status](implementation-status.md) for what is tested and
 the known gaps.
-`long long` is outside C89 and is rejected in the strict C89 profile. Hack
+`long long` and arrays of variable size are outside C89: the strict C89 profile warns. Hack
 extensions may be added separately, but must not be described as C89 features.
 
 The target is freestanding. It does not claim a hosted C environment, standard

@@ -434,7 +434,7 @@ cvtdig(int radix)
 			if (ntype == LONGLONG)
 				break;
 			if (v > MAX_LONG)
-				ntype = ctype(LONGLONG) == LONG ? ULONG :
+				ntype = cstd < SC99 && v <= MAX_ULONG ? ULONG :
 				    LONGLONG;
 			else if (v > MAX_INT)
 				ntype = LONG;
@@ -465,8 +465,7 @@ cvtdig(int radix)
 		break;	
 	}	
 
-	if (ISUNSIGNED(ctype(ntype)) ? v > MAX_ULONG && ctype(LONGLONG) == LONG
-	    : 0)
+	if (ntype >= LONGLONG && cstd == SC89)
 		werror("integer constant too large");
 
 	yylval.li.val = v;

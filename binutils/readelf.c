@@ -108,7 +108,8 @@ static void type_name(const HackMap *m, const char *t, char *buf, size_t len)
 {
     static const struct { char c; const char *name; } basic[] = {
         {'c', "char"}, {'C', "unsigned char"}, {'h', "short"}, {'H', "unsigned short"}, {'i', "int"},
-        {'I', "unsigned"}, {'l', "long"}, {'L', "unsigned long"}, {'f', "float"}, {'d', "double"},
+        {'I', "unsigned"}, {'l', "long"}, {'L', "unsigned long"}, {'q', "long long"},
+        {'Q', "unsigned long long"}, {'f', "float"}, {'d', "double"},
         {'v', "void"}, {'F', "function"},
     };
     char suffix[100] = "";

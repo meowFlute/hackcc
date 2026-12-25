@@ -12,12 +12,12 @@ import locals as debugger
 
 
 class RandomProgramTests(unittest.TestCase):
-    def results(self, seeds):
+    def results(self, seeds, wide=False):
         with tempfile.TemporaryDirectory() as work:
             for seed in seeds:
                 with self.subTest(seed=seed):
                     _, outcome, message = fuzz.one(
-                        seed, ["0", "1", "s"], Path(work))
+                        seed, ["0", "1", "s"], Path(work), wide)
                     self.assertEqual((outcome, message), ("ok", ""))
 
     def test_results(self):
@@ -25,6 +25,9 @@ class RandomProgramTests(unittest.TestCase):
 
     def test_more_results(self):
         self.results([30048, 30128, 880331])
+
+    def test_64_bits(self):
+        self.results([5007, 5011], wide=True)
 
     def test_variables_in_the_debugger(self):
         with tempfile.TemporaryDirectory() as work:

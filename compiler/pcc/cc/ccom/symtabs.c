@@ -326,6 +326,7 @@ symclear(int level)
 	struct symtab *s;
 	int i;
 
+	end_of_scope(level);
 #ifdef PCC_DEBUG
 	if (ddebug)
 		printf("symclear(%d)\n", level);

@@ -25,7 +25,11 @@ and address modes, is not used.
 
 - The C89 language: `test_compiler.py` and `test_c89.py` pass at every level.
 - `float` (binary32) and `double`/`long double` (binary64), bit for bit as IEEE hardware.
-- `<float.h>`, `<limits.h>`, `<stdarg.h>`, `<stddef.h>`, and `libhack`.
+- C99 for a freestanding implementation, with `--std=c99`: `test_c99.py` has a program for
+  each feature. `long long` has 64 bits. An `inline` function is called like any other,
+  except with `always_inline`.
+- `<float.h>`, `<limits.h>`, `<stdarg.h>`, `<stddef.h>`, for C99 also `<iso646.h>`,
+  `<stdbool.h>` and `<stdint.h>`, and `libhack`. There is no `int8_t`: a byte has 16 bits.
 - `--std=c89` is the strict mode. Without it, GNU extensions such as `//` comments and
   mixed declarations are accepted. `-w` hides warnings.
 - HackOS runs. At `-Os` it is about 26,000 words.
@@ -39,8 +43,12 @@ None of these is a deviation from freestanding C89 that is known.
 - The compiler has not been run on an independent conformance suite.
 - There is no check for stack overflow: the stack can run into the heap, or the screen.
 - `hack_putc` at `-Os` takes more cycles than at `-O1`; `-Os` is for size alone.
-- `-std=c99` and GNU extensions are only as good as PCC's front end; of them, only `inline`
-  is tested. It is a hint that is not followed, except with `always_inline`.
+- C99: `_Complex` is missing, which only a hosted implementation needs. A `const` or
+  `volatile` between the brackets of an array parameter is accepted and ignored.
+- `long long` is slow: an addition takes about 300 instructions, a multiplication or
+  division thousands. Arrays of variable size take `malloc` into the program.
+- GNU extensions are only as good as PCC's front end; they are not tested. There is no
+  `alloca`.
 
 Decisions, not gaps:
 
@@ -78,7 +86,8 @@ function pop its own arguments if all its calls are known, and compresses initia
 - `test_c89.py`: programs that require a diagnostic, valid constructs, the minimum
   translation limits, semantics, and floating point compared with the host's.
 - `test_folding.py`: floating constant expressions, compared with the host's.
-- `fuzz/fuzz.py`: random programs, compared with a host model of the target's types.
+- `fuzz/fuzz.py`: random programs, compared with a host model of the target's types;
+  with `-w` also `long long`.
 - `test_random_programs.py`: random programs that once found a bug.
 - `fuzz/shrink.py`: finds and shortens what is wrong in a program that `fuzz.py` kept.
 - `fuzz/locals.py`: variables seen by a debugger in optimized code against `-O0`. Run

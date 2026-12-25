@@ -31,7 +31,7 @@ def main():
     emulator.build()
     # Tests of one class that share files stay together.
     groups = {}
-    for module in ("test_compiler", "test_c89", "test_folding",
+    for module in ("test_compiler", "test_c89", "test_c99", "test_folding",
                    "test_random_programs", "test_binutils"):
         for name in names(unittest.defaultTestLoader.loadTestsFromName(module)):
             if args.pattern in name:

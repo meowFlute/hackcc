@@ -30,8 +30,8 @@ linux)	STATIC=-static ;;
 windows) STATIC=-static; CC="gcc -include $(pwd)/packaging/windows.h" ;;
 esac
 make clean
-make -C compiler CC="$CC $STATIC"
-make -C binutils CC="$CC $STATIC" hack-readelf hack-objdump hack-objcopy hack-nm
+make -k -C compiler CC="$CC $STATIC"
+make -k -C binutils CC="$CC $STATIC" hack-readelf hack-objdump hack-objcopy hack-nm
 
 if [ $SYSTEM = linux ]; then
 	TOP=$WORK/$NAME/usr/lib/hackcc
@@ -95,6 +95,19 @@ ${PYTHON:-python3} -m PyInstaller --noconfirm --clean --onedir --console --name 
     --python-option "X utf8" $WORK/python/frozen.py
 cp -R $WORK/frozen/hack-cc/. $TOP/bin/
 cp $TOP/bin/hack-cc$EXE $TOP/bin/hackasm$EXE
+{ echo; echo "hack-cc and hackasm contain Python, with this licence:"; echo
+  ${PYTHON:-python3} - <<'END'
+import os
+import sys
+library = os.path.dirname(os.__file__)
+for place in (sys.base_prefix, library, os.path.dirname(library)):
+    for name in ("LICENSE.txt", "LICENSE"):
+        if os.path.isfile(os.path.join(place, name)):
+            print(open(os.path.join(place, name), encoding="utf-8").read())
+            sys.exit()
+print("https://docs.python.org/3/license.html")
+END
+} >> $TOP/LICENSE.txt
 rm -f dist/$NAME.*
 if [ $SYSTEM = windows ]; then
 	(cd $WORK && zip -qr ../../dist/$NAME.zip $NAME)

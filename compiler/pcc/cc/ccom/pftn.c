@@ -1772,6 +1772,20 @@ typwalk(NODE *p, void *arg)
 
 }
 
+/*
+ * Qualify type t, which has qualifiers q, with new, given as for a basic type.
+ * Qualifiers of an array are those of its elements.
+ */
+static TWORD
+addqual(TWORD t, TWORD q, TWORD new)
+{
+	int n;
+
+	for (n = TSHIFT; ISARY(t); t = DECREF(t))
+		n += TSHIFT;
+	return q | (t > BTMASK ? new << n : new);
+}
+
 NODE *
 typenode(NODE *p)
 {
@@ -1846,6 +1860,9 @@ typenode(NODE *p)
 	}
 	q->n_ap = attr_add(q->n_ap, tc.post);
 	q->n_qual = tc.qual;
+	if (tc.saved && tc.saved->n_sp != NULL &&
+	    tc.saved->n_sp->sclass == TYPEDEF)
+		q->n_qual = addqual(q->n_type, tc.saved->n_sp->squal, tc.qual);
 	slval(q, tc.class);
 #ifdef GCC_COMPAT
 	if (tc.post) {

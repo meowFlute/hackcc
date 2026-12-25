@@ -326,6 +326,7 @@ static void pr_alprnt(int off, int in);
  * Prototypes are saved on a temp file and are kept track of using the
  * offset in the temp file.  The layout in the temp file is (longword):
  *	first: argument type
+ *	next:  its qualifiers, unless the type is TNULL
  *	next:  (if type specifies) pointer to struct/union description.
  *	next:  (if type specifies) pointer into dimension array.
  * Last type may be TELLIPSIS.
@@ -419,6 +420,15 @@ pr_tell(void)
 static int nargs, nvoid;	/* counted by argeval() */
 
 /*
+ * The qualifiers of a parameter that matter to a caller: not its own.
+ */
+static int
+paramqual(TWORD t, TWORD q)
+{
+	return t > BTMASK && BTYPE(t) != FARG ? (int)(q & ~(CON|VOL)) : 0;
+}
+
+/*
  * Write prototype info for one parameter.
  */
 static void
@@ -462,6 +472,7 @@ argeval(P1ND *p)
 	nargs++;
 	nvoid += type == VOID;
 	pr_wr(type);
+	pr_wr(paramqual(type, p->n_qual));
 	if ((intptr_t)ptr1 != -1)
 		pr_wptr(ptr1);
 	if ((intptr_t)ptr2 != -1)
@@ -487,6 +498,7 @@ if (pdebug) printf("pr_hasell: dsym %d\n", dsym);
 	while (t != TNULL) {
 		if (t == TELLIPSIS)
 			return 1;
+		(void)pr_rd();
 		if (ISSOU(BTYPE(t)))
 			(void)pr_rptr();
 		for (; t > BTMASK; t = DECREF(t))
@@ -611,7 +623,8 @@ pr_ckproto(int usym, int udef, int old)
 		} else
 			return 1;
 
-done:		ty = BTYPE(t1);
+done:		usym += sizeof(int), udef += sizeof(int); /* qualifiers */
+		ty = BTYPE(t1);
 		tt2 = t1;
 		if (ISSOU(ty)) {
 			SEEKRDP(usym, u1);
@@ -657,6 +670,7 @@ pr_oldstyle(struct symtab **as, int nparams)
 	for (i = 0; i < nparams; i++) {
 		int t = as[i]->stype;
 		pr_wr(t);
+		pr_wr(paramqual(t, as[i]->squal));
 		if (ISSOU(BTYPE(t)))
 			pr_wptr((uintptr_t)&as[i]->sss);
 		while (!ISFTN(t) && !ISARY(t) && t > BTMASK)
@@ -694,7 +708,7 @@ protoarg(P1ND *p)
 	struct ssdesc *ss;
 	union dimfun *dp;
 	P1ND *q;
-	int tp, t;
+	int tp, t, qual;
 
 	/* quick out if varargs */
 	if (isell) {
@@ -730,6 +744,7 @@ protoarg(P1ND *p)
 	/* Check structs (tn=type, tp=arrt) */
 	an = p->n_ap;
 #endif
+	qual = pr_rd();
 	ss = ISSOU(BTYPE(tp)) ? (void *)pr_rptr() : NULL;
 	for (t = tp; ISPTR(t); t = DECREF(t))
 		;
@@ -737,7 +752,7 @@ protoarg(P1ND *p)
 
 	q = p1alloc();
 	*q = *p;
-	q = ccast(q, tp, 0, dp, ss);
+	q = ccast(q, tp, qual, dp, ss);
 	*p = *q;
 	p1nfree(q);
 
@@ -814,7 +829,7 @@ pr_alprnt(int off, int in)
 		for (j = in; j > 0; j--)
 			printf("  ");
 		printf("arg %d: ", i++);
-		tprint(t, 0);
+		tprint(t, pr_rd());
 		while (t > BTMASK) {
 			if (ISARY(t)) {
 				df = (union dimfun *)pr_rptr();

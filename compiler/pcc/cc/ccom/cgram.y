@@ -1009,6 +1009,7 @@ statement:	   e ';' { ecomp(eve($1)); symclear(blevel); }
 
 			p = nametree(cftnsp);
 			p->n_type = DECREF(p->n_type);
+			p->n_qual = DECQAL(p->n_qual);
 			q = eve($2);
 #ifdef TARGET_TIMODE  
 			{
@@ -1035,6 +1036,7 @@ statement:	   e ';' { ecomp(eve($1)); symclear(blevel); }
 				if (cftnod == NULL) {
 					P1ND *r = tempnode(0, p->n_type,
 					    p->n_df, p->pss);
+					tempqual(r, p);
 					cftnod = tmpalloc(sizeof(P1ND));
 					*cftnod = *r;
 					p1tfree(r);

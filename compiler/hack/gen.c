@@ -1347,10 +1347,10 @@ split(NODE *p, NODE **lo, NODE **hi)
 		if (ISCONST(r)) {
 			CONSZ v = (int)getlval(r);
 
-			if (v < 0)
-				v = -v, n = !n;
-			if (v > 0 && v < 32768)
-				t = con((int)v);
+			if (v != 0 && v > -32768 && v < 32768) {
+				t = con((int)(v < 0 ? -v : v));
+				n ^= v < 0;
+			}
 		} else if (r->n_op == SCONV && ISWORD(r->n_left->n_type) &&
 		    nonneg(r->n_left))
 			t = keep(r->n_left);

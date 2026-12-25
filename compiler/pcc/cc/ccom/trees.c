@@ -91,6 +91,7 @@ static int has_se(P1ND *p);
 static struct symtab *findmember(struct symtab *, char *);
 int inftn; /* currently between epilog/prolog */
 P1ND *cstknode(TWORD t, union dimfun *df, struct ssdesc *ap);
+static P1ND *cstkcopy(P1ND *);
 
 static char *tnames[] = {
 	"undef",
@@ -352,7 +353,7 @@ buildtree(int o, P1ND *l, P1ND *r)
 		if (has_se(l)) {
 			ll = l->n_left;
 
-			q = cstknode(ll->n_type, ll->n_df, ll->pss);
+			q = cstkcopy(ll);
 			l->n_left = p1tcopy(q);
 			q = buildtree(ASSIGN, q, ll);
 		} else 
@@ -379,7 +380,7 @@ buildtree(int o, P1ND *l, P1ND *r)
 		if (has_se(l)) {
 			ll = l->n_left;
 
-			q = cstknode(ll->n_type, ll->n_df, ll->pss);
+			q = cstkcopy(ll);
 			l->n_left = p1tcopy(q);
 			q = buildtree(ASSIGN, q, ll);
 		} else 
@@ -595,6 +596,7 @@ runtime:
 			if (!ISFTN(p->n_type))
 				uerror("illegal function");
 			p->n_type = DECREF(p->n_type);
+			p->n_qual = DECQAL(DECQAL(l->n_qual));
 			p->n_df = l->n_df+1; /* add one for prototypes */
 			p->pss = l->pss;
 #ifdef NEWPARAMS
@@ -645,6 +647,28 @@ runtime:
 
 	}
 
+/*
+ * Give temporary t the qualifiers of p, but not those of p itself.
+ */
+void
+tempqual(P1ND *t, P1ND *p)
+{
+	if (ISPTR(t->n_type))
+		t->n_qual = p->n_qual & ~(CON|VOL);
+}
+
+/*
+ * A place on the stack for a copy of p.
+ */
+static P1ND *
+cstkcopy(P1ND *p)
+{
+	P1ND *t = cstknode(p->n_type, p->n_df, p->pss);
+
+	tempqual(t, p);
+	return t;
+}
+
 /*                      
  * Rewrite ++/-- to (t=p, p++, t) ops on types that do not act act as usual.
  */
@@ -653,7 +677,7 @@ rewincop(P1ND *p1, P1ND *p2, int op)
 {
 	P1ND *t, *r;
 		
-	t = cstknode(p1->n_type, p1->n_df, p1->pss);
+	t = cstkcopy(p1);
 	r = buildtree(ASSIGN, p1tcopy(t), p1tcopy(p1));
 	r = buildtree(COMOP, r, buildtree(op, p1, eve(p2)));
 	return buildtree(COMOP, r, t);
@@ -776,6 +800,7 @@ ccast(P1ND *p, TWORD t, TWORD u, union dimfun *df, struct ssdesc *ss)
 
 	/* let buildtree do typechecking (and casting) */ 
 	q = block(NAME, NULL, NULL, t, df, ss);
+	q->n_qual = u;
 	p = buildtree(ASSIGN, q, p);
 	if (ISSOU(t)) {
 		p = p1nfree(p);
@@ -1161,7 +1186,8 @@ chkpun(P1ND *p)
 			    !suemeq(p->n_left->n_td->ss, p->n_right->n_td->ss))
 				werror("illegal structure pointer combination");
 			if ((p->n_op == ASSIGN || p->n_op == RETURN) &&
-			    ISPTR(t1) && !(p->n_right->n_op == ADDROF &&
+			    ISPTR(t1) &&
+			    !(p->n_right->n_op == ADDROF &&
 			    p->n_right->n_left->n_op == NAME &&
 			    p->n_right->n_left->n_sp != NULL &&
 			    (p->n_right->n_left->n_sp->sflags & SMASK) ==
@@ -1569,6 +1595,8 @@ ptmatch(P1ND *p)
 			}
 			uerror("illegal types in :");
 		}
+		if (ISPTR(td1->type))
+			td->qual = td1->qual | td2->qual;
 		break;
 
 	default:  /* must work harder: relationals or comparisons */
@@ -2372,6 +2400,7 @@ rmcops(P1ND *p)
 		comops(q);
 		if (type != VOID) {
 			tval = cstknode(q->n_type, q->n_df, q->pss);
+			tempqual(tval, p);
 			q = buildtree(ASSIGN, p1tcopy(tval), q);
 		}
 		rmcops(q);

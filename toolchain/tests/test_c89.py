@@ -682,6 +682,40 @@ class C89Tests(unittest.TestCase):
     def test_semantics(self):
         self.check_programs(SEMANTICS)
 
+    def test_lost_qualifiers(self):
+        declarations = (
+            "static const unsigned a[2][3] = {{1}}, d[3] = {1};\n"
+            "static const char *s; static char *m; static int c;\n"
+            "struct S { const char *n; struct S *next; };\n"
+            "static struct S *sp; static const struct S *cs;\n"
+            "typedef const char *T; typedef char *P; static T t;\n"
+            "static const P cp = 0; static const P *pcp = &cp;\n"
+            "static const char *const *pp; static const volatile int *cv;\n"
+            "static const char *rc(void) { return s; }\n"
+            "static T rt(void) { return s; }\n"
+            "static void f(const unsigned *p) {}\n"
+            "static void g(unsigned *p) {}\n"
+            "static void w(const char *p) {}\n"
+            "int main(void) { const unsigned *p = d; unsigned *u = 0;\n")
+        fine = ("f(d)", "f(a[0])", "f(c ? d : d + 1)", "f(c ? u : d)", "w(m)",
+                "c = *s++", "s = s++, s", "s = rc()", "s = cs->n", "cs = sp",
+                "sp = cs->next", "s = *pp++", "t = s", "s = t", "s = rt()",
+                "m = cp", "*cp = 1", "m = *pcp", "cv = &c", "sp->n = s",
+                "m = (char *)s", "g(u)")
+        bad = ("g(p)", "g(p++)", "g(c ? u : p)", "m = s", "m = s + 1",
+               "m = rc()", "m = cs->n", "sp = cs", "m = *pp", "m = t",
+               "m = rt()", "m = &s[2]")
+        for level in ("-mO0", "-mO1"):
+            for statement in fine + bad:
+                with self.subTest(statement=statement, level=level):
+                    messages = subprocess.run(
+                        [str(Path(__file__).resolve().parents[2] /
+                             "compiler" / "hack-ccom"), "-std=c89", level, "-"],
+                        input=f"{declarations}{statement}; return 0; }}\n",
+                        capture_output=True, text=True).stderr
+                    self.assertEqual("loses qualifiers" in messages,
+                                     statement in bad, messages)
+
     def test_regressions(self):
         self.check_programs({
             name: (want, (HERE / "regress" / f"{name}.c").read_text())

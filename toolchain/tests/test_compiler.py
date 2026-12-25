@@ -1970,6 +1970,38 @@ class CompilerTests(unittest.TestCase):
             "v += 0L; if (v != -1) return 7; "
             "return 0; }\n", 0)
 
+    def test_helpers_keep_their_first_argument(self):
+        # The shift count needs a helper, too.
+        self.check_all_levels(
+            "unsigned u = 0xe6de; long l = 65536; int n = 5; "
+            "long f(void) { return (long)u << ((n >> 2) + 1); } "
+            "int main(void) { "
+            "if ((((unsigned long)u >> (((int)l >> 14) & 31)) & 3) != 2) "
+            "return 1; return f() == 0x39b78L ? 0 : 2; }\n", 0)
+
+    def test_long_plus_large_constant(self):
+        self.check_all_levels(
+            "unsigned long z = 5; int main(void) { "
+            "if (z + 3732501917UL != 3732501922UL) return 1; "
+            "if (z - 3732501917UL != 562465384UL) return 2; "
+            "if (z + 32768UL != 32773UL) return 3; "
+            "if ((long)z - 32768L != -32763L) return 4; return 0; }\n", 0)
+
+    def test_parameter_and_its_changed_copy(self):
+        self.check_all_levels(
+            "long f(unsigned long p, volatile int q) { "
+            "unsigned long v = 5 + p; int w = q + 1; w += 2; "
+            "return v * 100 + p * 10 + q + w; } "
+            "int main(void) { return (int)f(3, 1); }\n", 835)
+
+    def test_float_constants_are_folded_as_float(self):
+        self.check_all_levels(
+            "float a = 0.1F, b = 3.0F; int main(void) { "
+            "float c = a * b, d = a / b; "
+            "if (c != 0.1F * 3.0F || d != 0.1F / 3.0F) return 1; "
+            "if ((double)(0.1F * 3.0F) != (double)c) return 2; "
+            "return 0; }\n", 0)
+
     def test_floating_type_sizes(self):
         self.check_all_levels(
             "int main(void) { return sizeof(float) * 100 + "

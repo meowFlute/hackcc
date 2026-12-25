@@ -1,11 +1,15 @@
 #!/bin/sh
-# packaging/check.sh BIN OUTPUT: compile some programs with the hack-cc in the directory
+# packaging/check.sh BIN OUTPUT [GAMES]: compile some programs with the hack-cc in the directory
 # BIN and put the results in OUTPUT. They must be the same on every system, byte for byte.
+# GAMES is the directory of hack-games: larger functions than the others here have.
 set -eu
 BIN=$1
 OUT=$2
+GAMES=${3:+$(cd "$3" && pwd)}
 HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
+export OUT
 cp "$HERE"/check/*.c "$OUT"
 ${PYTHON:-python3} "$HERE/programs.py" "$OUT"
 cd "$OUT"
@@ -13,6 +17,19 @@ for f in fuzz*.c; do
 	echo "1 ${f%.c}"
 	echo "s ${f%.c}"
 done | xargs -P 4 -n 2 sh -c '"$0/hack-cc" -w -O$1 $2.c -o $2$1.hack' "$BIN"
+if [ -n "$GAMES" ]; then
+	(cd "$GAMES"
+	for level in 0 1 s; do
+		echo "$level invaders invaders.c"
+		for g in pong hacktris snake 2048 robots; do
+			echo "$level $g $g.c common.c"
+		done
+		echo "$level chess --std=c99 -Imcu-max-hack -Imcu-max/src chess.c common.c mcu-max/src/mcu-max.c"
+	done) > games
+	(cd "$GAMES" && xargs -P 4 -L 1 sh -c 'level=$1 name=$2; shift 2
+	    "$0/hack-cc" -w -O$level "$@" -o "$OUT/$name$level.hack"' "$BIN") < games
+	rm games
+fi
 for level in 0 1 s; do
 	"$BIN/hack-cc" --std=c99 -O$level all.c other.c -o all$level.hack
 	"$BIN/hack-cc" --std=c99 -O$level all.c other.c -o all$level.asm

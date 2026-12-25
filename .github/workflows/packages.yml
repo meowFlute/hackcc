@@ -69,6 +69,12 @@ jobs:
           fi
           PYTHON=python packaging/report.sh packaging/build.sh
 
+      - uses: actions/checkout@v7
+        with:
+          repository: meowFlute/hack-games
+          path: hack-games
+          submodules: true
+
       # As a user would: from the package, in a directory with a space in its name
       - name: Install and check
         run: |
@@ -84,7 +90,7 @@ jobs:
             mkdir "$temp/a b" && unzip -q dist/*.zip -d "$temp/a b"
             bin=$(echo "$temp/a b"/*/bin) ;;
           esac
-          PYTHON=python packaging/report.sh packaging/check.sh "$bin" checked
+          PYTHON=python packaging/report.sh packaging/check.sh "$bin" checked hack-games
 
       - uses: actions/upload-artifact@v7
         with:

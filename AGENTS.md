@@ -63,6 +63,9 @@ Things that have caused bugs:
   basic type are in the low bits of `n_qual` (`CON >> TSHIFT`), see `addqual()`.
 - `.asm` output (`portable()` in `hackasm.py`) is for the nand2tetris web IDE, which accepts
   only the book's syntax: `D+A` but not `A+D`, `MD` and `AMD` in this order, no `@x+1`.
+- `emit.c` counts the depth of the stack from top to bottom of a function. A pass that moves or
+  removes code must leave pushes and pops balanced before a jump and in what it removes.
+  "the stack is N or M deep at a label" means that one did not.
 - PCC's constant folding is replaced by `hostfloat.c`; PCC's own rounds wrongly for us.
 - Constants are 64 bits wide during folding: mask and sign-extend to the target's type.
 

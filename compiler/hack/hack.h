@@ -56,6 +56,7 @@ struct ins {
 	struct ins *next, *prev;
 	short kind, comp, dest, jump;
 	short vol;		/* touches volatile memory */
+	short reached;		/* see unreachable() */
 	short live_d;		/* D is needed afterwards */
 	struct opnd op;
 	unsigned uses;		/* I_HELP, I_RET: registers read */

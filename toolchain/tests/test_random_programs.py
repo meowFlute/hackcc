@@ -24,7 +24,7 @@ class RandomProgramTests(unittest.TestCase):
         self.results([5111, 20305])
 
     def test_more_results(self):
-        self.results([30048, 30128])
+        self.results([30048, 30128, 880331])
 
     def test_variables_in_the_debugger(self):
         with tempfile.TemporaryDirectory() as work:

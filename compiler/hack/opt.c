@@ -312,12 +312,55 @@ insert_label(struct ins *p)
 	return i;
 }
 
+/*
+ * Remove what cannot be reached. All of it: if a part stayed, its pushes and
+ * pops might not balance, and emit.c would count a wrong depth of the stack.
+ */
+static int
+unreachable(void)
+{
+	struct ins *i, **todo = zalloc((new_label() + 2) * sizeof *todo);
+	int k, n = 0, done = 0;
+
+	for (i = code.next; i != &code; i = i->next)
+		i->reached = 0;
+#define REACH(l) (label_at[l]->reached ? 0 : \
+	(label_at[l]->reached = 1, todo[n++] = label_at[l], 0))
+	for (i = code.next; ; i = todo[--n]->next) {
+		for (; i != &code; i = i->next) {
+			if (i->kind == I_LABEL && i->reached)
+				break;
+			i->reached = 1;
+			if (is_jump(i))
+				REACH(before(i)->op.val);
+			for (k = 0; i->kind == I_TABLE && k < i->n; k++)
+				REACH(i->table[k]);
+			if (i->kind == I_TABLE || i->kind == I_RET ||
+			    (is_jump(i) && i->jump == JMP))
+				break;
+		}
+		if (n == 0)
+			break;
+	}
+#undef REACH
+	for (i = code.next; i != &code; i = i->next) {
+		if (i->reached || (i->kind == I_LOC &&
+		    following(i)->kind == I_LABEL && following(i)->reached))
+			continue;
+		done |= !IS_NOTE(i);
+		i = del(i);
+	}
+	return done;
+}
+
 static int
 flow(void)
 {
 	struct ins *i, *p, *q, *t;
-	int k, done = 0;
+	int k, done;
 
+	find_labels();
+	done = unreachable();
 	find_labels();
 	for (i = code.next; i != &code; i = i->next) {
 		if (i->kind == I_TABLE)

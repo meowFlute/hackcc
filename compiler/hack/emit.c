@@ -284,6 +284,40 @@ number_labels(void)
 	}
 }
 
+static void
+same_depth(int *at, int label, int sp)
+{
+	if (at[label] && at[label] != sp + 1)
+		cerror("the stack is %d or %d deep at a label", at[label] - 1,
+		    sp);
+	at[label] = sp + 1;
+}
+
+/*
+ * The depth is counted from the top to the bottom of the function, so a jump
+ * has to find it as it is counted at its label. If a pass broke that, the code
+ * would use wrong places in the frame.
+ */
+static void
+check_depth(void)
+{
+	struct ins *i;
+	int n, sp = 0;
+	int *at = zalloc((new_label() + 1) * sizeof *at);  /* 1 + depth, or 0 */
+
+	for (i = code.next; i != &code; i = i->next) {
+		if (i->kind == I_PUSH && !i->op.val)
+			sp++;
+		else if (i->kind == I_POP)
+			sp -= i->op.val;
+		else if (i->kind == I_LABEL || (i->kind == I_A &&
+		    i->op.kind == O_LABEL))
+			same_depth(at, i->op.val, sp);
+		for (n = 0; i->kind == I_TABLE && n < i->n; n++)
+			same_depth(at, i->table[n], sp);
+	}
+}
+
 void
 emit_function(struct interpass_prolog *ipp)
 {
@@ -299,6 +333,7 @@ emit_function(struct interpass_prolog *ipp)
 	out(".func %s %s\n(%s)\n", ipp->ipp_name,
 	    ipp->ipp_vis ? "global" : "static", ipp->ipp_name);
 	debug_function();
+	check_depth();
 	number_labels();
 	depth = 0;
 	at_valid = 0;

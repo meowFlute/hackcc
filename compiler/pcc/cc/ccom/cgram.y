@@ -2287,6 +2287,26 @@ enumval(P1ND *p)
 }
 
 /*
+ * Has a struct or union a const member, or one of its members one?
+ */
+static int
+constmember(struct ssdesc *ss)
+{
+	struct symtab *m;
+	TWORD t;
+
+	for (m = strmemb(ss); m != NULL; m = m->snext) {
+		if (cqual(m->stype, m->squal) & CON)
+			return 1;
+		for (t = m->stype; ISARY(t); t = DECREF(t))
+			;
+		if (ISSOU(t) && constmember(m->sss))
+			return 1;
+	}
+	return 0;
+}
+
+/*
  * Complain about an assignment to a const object. Not in buildtree(), which
  * makes assignments for initializations also.
  */
@@ -2296,6 +2316,8 @@ modified(P1ND *p)
 	if ((cqual(p->n_type, p->n_qual) & CON) && !ISARY(p->n_type) &&
 	    !ISFTN(p->n_type))
 		uerror("assignment to a const object");
+	else if (ISSOU(p->n_type) && constmember(p->pss))
+		uerror("assignment to a struct with a const member");
 	return p;
 }
 

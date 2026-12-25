@@ -716,6 +716,39 @@ class C89Tests(unittest.TestCase):
                     self.assertEqual("loses qualifiers" in messages,
                                      statement in bad, messages)
 
+    def test_members_of_qualified_structs(self):
+        declarations = (
+            "struct T { int x; int c[3]; };\n"
+            "struct S { int a[2]; int m[2][3]; int i; char *n; struct T t;\n"
+            "int b : 3; struct S *next; }; static const struct S cs = {{1}};\n"
+            "static struct S s; static const struct S *cp = &cs;\n"
+            "static struct S *p; static int *ip, g; static const int *cip;\n"
+            "static char **qq; static char *const *cqq;\n"
+            "static volatile struct S vs; static struct T *tp;\n"
+            "struct C { const int a; int b; }; static struct C x, y;\n"
+            "struct D { struct C c[2]; }; static struct D d, e;\n"
+            "int main(void) { ")
+        fine = ("cip = cp->a", "cip = &cp->i", "cqq = &cp->n", "p = cp->next",
+                "ip = s.a", "cip = cp->t.c", "g = cp->b", "*cp->n = 1",
+                "vs.a[1] = 2", "ip = p->m[1]", "cip = cp->m[1]",
+                "p->t = cp->t", "s = cs", "cp->next->i = 1", "x.b = 1")
+        lost = ("ip = cp->a", "ip = &cp->a[1]", "ip = cs.a", "ip = &cp->i",
+                "qq = &cp->n", "tp = &cp->t", "ip = cp->t.c",
+                "ip = cp->m[1]", "ip = vs.a")
+        const = ("cp->i = 1", "cs.a[0] = 1", "cp->t.x = 2", "cs.b++",
+                 "cs = s", "cp->m[1][1] = 2", "x = y", "d = e")
+        for statement in fine + lost + const:
+            with self.subTest(statement=statement):
+                messages = subprocess.run(
+                    [str(Path(__file__).resolve().parents[2] / "compiler" /
+                         "hack-ccom"), "-std=c89", "-"],
+                    input=f"{declarations}{statement}; return 0; }}\n",
+                    capture_output=True, text=True).stderr
+                self.assertEqual(
+                    ("loses qualifiers" in messages,
+                     "error: assignment to a" in messages),
+                    (statement in lost, statement in const), messages)
+
     def test_regressions(self):
         self.check_programs({
             name: (want, (HERE / "regress" / f"{name}.c").read_text())

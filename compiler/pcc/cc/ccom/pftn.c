@@ -1776,7 +1776,7 @@ typwalk(NODE *p, void *arg)
  * Qualify type t, which has qualifiers q, with new, given as for a basic type.
  * Qualifiers of an array are those of its elements.
  */
-static TWORD
+TWORD
 addqual(TWORD t, TWORD q, TWORD new)
 {
 	int n;

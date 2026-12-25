@@ -1275,7 +1275,11 @@ stref(P1ND *p)
 	if (!ISPTR(p->n_type))
 		p->n_type = PTR+UNIONTY;
 
-	incref(td, s->td);
+	/* a member has the qualifiers of its struct, too */
+	*td = *s->td;
+	td->qual = addqual(td->type, td->qual,
+	    p->n_qual & ((CON|VOL) >> TSHIFT));
+	incref(td, td);
 	ap = s->sap;
 #ifdef GCC_COMPAT
 	if ((yap = attr_find(ap, GCC_ATYP_PACKED)) != NULL)

@@ -431,6 +431,7 @@ int eat(int);
 void fixdef(struct symtab *);
 int cqual(TWORD, TWORD);
 void tempqual(P1ND *, P1ND *);
+TWORD addqual(TWORD, TWORD, TWORD);
 void defloc(struct symtab *);
 int fldchk(int);
 int nncon(P1ND *);

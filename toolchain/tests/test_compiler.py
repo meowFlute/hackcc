@@ -2113,6 +2113,23 @@ int main(void)
             self.assertIn("not made by hack-cc", run("p.c").stderr)
             self.assertEqual(Path(work, "p.asm").read_text(), "@1\n")
 
+    def test_branches_that_end_with_similar_calls(self):
+        # The common end of the branches begins between the arguments; the code
+        # after the first branch must still find x on the stack.
+        self.check_all_levels(
+            "int sum, paddle[2]; "
+            "void rect(int x, int y, int w, int h, int how) "
+            "{ sum = sum * 3 + x + y + w * h + how; } "
+            "void move(int side, int by) { int x, y, old; "
+            "old = paddle[side]; y = old + by; if (y < 4) y = 4; "
+            "if (y > 212) y = 212; x = side ? 480 : 24; "
+            "if (y > old) { rect(x, old, 8, y - old, 2); "
+            "rect(x, old + 40, 8, y - old, 2); } "
+            "else if (y < old) { rect(x, y, 8, old - y, 2); "
+            "rect(x, y + 40, 8, old - y, 2); } paddle[side] = y; } "
+            "int main(void) { paddle[0] = 100; paddle[1] = 108; "
+            "move(1, 3); move(0, -3); return sum; }\n", 23092)
+
     def test_arguments_of_main_are_zero(self):
         self.check_all_levels(
             "int v[400]; int main(int argc, char **argv) { int i; "

@@ -444,7 +444,7 @@ static int
 merge_tails(void)
 {
 	struct ins *i, *p, *q, *r, *s, *l;
-	int n, k, done = 0;
+	int n, m, k, sp, done = 0;
 
 	find_labels();
 	for (i = code.next; i != &code; i = i->next) {
@@ -469,20 +469,25 @@ merge_tails(void)
 				continue;
 			s = before(p);
 			l = NULL;
-			for (n = 0; s != &code && r != &code && s != r &&
-			    same_ins(s, r) && !ends_block(s); n++) {
-				l = r;
+			/* A is known only from its load on. And what is pushed
+			 * must be popped: emit.c takes the depth of the stack
+			 * after the jump from the instructions before it. */
+			for (n = m = sp = 0; s != &code && r != &code &&
+			    s != r && r != before(p) && same_ins(s, r) &&
+			    !ends_block(s); ) {
+				m++;
+				if (r->kind == I_PUSH)
+					sp++;
+				if (r->kind == I_POP)
+					sp -= r->op.val;
+				if (sp == 0 && r->kind == I_A) {
+					l = r;
+					n = m;
+				}
 				s = before(s);
 				r = before(r);
-				if (l == before(p) || r == before(p))
-					break;
 			}
-			/* A is known only from its load on. */
-			while (l && l->kind == I_C && n > 0) {
-				l = following(l);
-				n--;
-			}
-			if (l == NULL || n < 2 || l == q || l->kind != I_A)
+			if (l == NULL || n < 2 || l == q)
 				continue;
 			for (s = p, k = 0; k < n; k++)
 				s = before(s);

@@ -629,8 +629,11 @@ class C89Tests(unittest.TestCase):
 
     def compile(self, name, source, *options, link=True):
         path = self.work / f"{name}.c"
-        path.write_text(source + "\n")
         rom = self.work / f"{name}{''.join(options)}.out"
+        # Other levels may be reading it now: replace it, never empty it.
+        new = rom.with_suffix(".new")
+        new.write_text(source + "\n")
+        new.replace(path)
         result = subprocess.run(
             [str(HACK_CC), "--std=c89", *options, *([] if link else ["-c"]),
              str(path), "-o", str(rom)], capture_output=True, text=True)

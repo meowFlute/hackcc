@@ -404,7 +404,7 @@ def disassemble(words, *, show_addr=True, show_bin=True, split=False,
 
 def _read(path):
     if path == '-':
-        return sys.stdin.read().splitlines()
+        return sys.stdin.buffer.read().decode('utf-8').splitlines()
     with open(path, encoding='utf-8') as f:
         return f.read().splitlines()
 
@@ -419,7 +419,7 @@ def _read_bytes(path):
 def _write(lines, path):
     text = '\n'.join(lines) + ('\n' if lines else '')
     if path:
-        with open(path, 'w', encoding='utf-8') as f:
+        with open(path, 'w', encoding='utf-8', newline='\n') as f:
             f.write(text)
     else:
         sys.stdout.write(text)
@@ -458,7 +458,11 @@ def write_map(path, src_path, rows, labels, variables):
     def relative(name):
         if name == '-':
             return '<stdin>'
-        return os.path.relpath(os.path.abspath(name), base)
+        name = os.path.abspath(name)
+        try:
+            return os.path.relpath(name, base)
+        except ValueError:              # on another drive of Windows
+            return name
 
     out = ['# hackmap 1']
     files = {}
@@ -491,7 +495,7 @@ def write_map(path, src_path, rows, labels, variables):
         out.append('label %s %d' % (k, v))
     for k, v in sorted(variables.items(), key=lambda kv: (kv[1], kv[0])):
         out.append('var %s %d' % (k, v))
-    with open(path, 'w', encoding='utf-8') as f:
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(out) + '\n')
 
 

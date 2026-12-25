@@ -6,6 +6,13 @@
 
 const char *tool = "hack-tool";
 
+const char *tool_name(const char *path)
+{
+    const char *name = path;
+    for (; *path; path++) if (*path == '/' || *path == '\\') name = path + 1;
+    return name;
+}
+
 void die(const char *fmt, ...)
 {
     va_list ap;

@@ -169,8 +169,8 @@ static void contents(const Program *p)
 
 int main(int argc, char **argv)
 {
-    const char *slash = strrchr(argv[0], '/'), *only = NULL;
-    tool = slash ? slash + 1 : argv[0];
+    const char *only = NULL;
+    tool = tool_name(argv[0]);
     bool d = false, text = false, lines = false, f = false, h = false, t = false, s = false;
     Format format = FMT_AUTO;
     int c;

@@ -14,13 +14,25 @@ import tempfile
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[1]
-PREPROCESSOR = ROOT / "compiler" / "hack-cpp"
-COMPILER = ROOT / "compiler" / "hack-ccom"
-ASSEMBLER = ROOT / "scripts" / "hackasm.py"
+# In a release (packaging/) all programs are in one directory, beside toolchain/, and
+# on Windows and macOS this file is part of a program that has Python in it.
+FROZEN = getattr(sys, "frozen", False)
+HERE = Path(sys.executable if FROZEN else __file__).resolve().parent
+ROOT = HERE.parent
+
+
+def program(directory, name):
+    name += ".exe" if os.name == "nt" else ""
+    return HERE / name if (HERE / name).is_file() else ROOT / directory / name
+
+
+PREPROCESSOR = program("compiler", "hack-cpp")
+COMPILER = program("compiler", "hack-ccom")
+ASSEMBLER = ([str(program("scripts", "hackasm"))] if FROZEN else
+             [sys.executable, str(HERE / "hackasm.py")])
 DEFAULT_INCLUDE = ROOT / "toolchain" / "include"
 RUNTIME_DIR = ROOT / "toolchain" / "runtime"
-OBJCOPY = ROOT / "binutils" / "hack-objcopy"
+OBJCOPY = program("binutils", "hack-objcopy")
 ASM_HELPERS = RUNTIME_DIR / "hack_rt.s"
 
 # What a program can be written as. .asm is for other tools, such as the
@@ -162,7 +174,7 @@ def load_asm_helpers():
             for name in names:
                 sections[name] = (names[0], text)
 
-    for line in ASM_HELPERS.read_text().splitlines():
+    for line in ASM_HELPERS.read_text(encoding="utf-8").splitlines():
         line = line.split("//", 1)[0].strip()
         if line.startswith(".section"):
             finish()
@@ -180,9 +192,9 @@ def compile_unit(source, include_dirs=None, defines=None, optimize="0",
     result = subprocess.run(
         [str(PREPROCESSOR), f"-std={std or 'gnu89'}",
          *(["-T"] if std else []),
-         *(f"-I{directory}"
+         *(f"-I{Path(directory).as_posix()}"
            for directory in [*(include_dirs or []), DEFAULT_INCLUDE]),
-         *(f"-D{define}" for define in defines or []), str(source)],
+         *(f"-D{define}" for define in defines or []), source.as_posix()],
         capture_output=True)
     messages = result.stderr
     if not result.returncode:
@@ -912,10 +924,16 @@ def check_linked_symbols(assembly, variables):
 
 
 def assemble(assembly, output, portable=None):
-    subprocess.run([sys.executable, str(ASSEMBLER), "asm", "-", "-o",
+    subprocess.run([*ASSEMBLER, "asm", "-", "-o",
                     str(output), "-g",
                     *(["--portable", str(portable)] if portable else [])],
-                   input=assembly, check=True, text=True)
+                   input=assembly, check=True, text=True, encoding="utf-8")
+
+
+def version():
+    """Of a release; a clone of the repository has none."""
+    file = ROOT / "VERSION"
+    return file.read_text().strip() if file.is_file() else "(not a release)"
 
 
 def main():
@@ -947,6 +965,8 @@ def main():
     parser.add_argument("-S", "--save-asm", metavar="FILE",
                         help="also write the linked assembly with the"
                              " linker's directives; for other tools use .asm")
+    parser.add_argument("--version", action="version",
+                        version=f"hack-cc {version()}")
     args = parser.parse_args()
     if args.optimize not in OPT_LEVELS:
         parser.error(f"unknown optimization level {args.optimize}")
@@ -968,7 +988,7 @@ def main():
             output = Path(args.output or source.with_suffix(".o").name)
             output.write_text(compile_unit(
                 source, include_dirs, args.define, optimize, args.std,
-                not args.no_warnings))
+                not args.no_warnings), encoding="utf-8")
         return 0
     output = Path(args.output or Path(args.sources[0]).stem).resolve()
     if args.output and output.suffix:
@@ -983,7 +1003,7 @@ def main():
     for source_arg in args.sources:
         source = Path(source_arg).resolve()
         if source.suffix.lower() in (".o", ".hackobj", ".obj"):
-            assembly = source.read_text()
+            assembly = source.read_text(encoding="utf-8")
         else:
             assembly = compile_unit(source, include_dirs, args.define, optimize,
                                 args.std, not args.no_warnings)
@@ -1087,7 +1107,7 @@ def main():
     )
     check_linked_symbols(linked_assembly, all_vars)
     if args.save_asm:
-        Path(args.save_asm).write_text(linked_assembly)
+        Path(args.save_asm).write_text(linked_assembly, encoding="utf-8")
     files = {path.suffix if path.suffix in FORMATS else ".hack": path
              for path in outputs}
     converted = [path for suffix, path in files.items()
@@ -1102,9 +1122,13 @@ def main():
     return 0
 
 
-if __name__ == "__main__":
+def run():
     try:
-        raise SystemExit(main())
+        return main()
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"hack-cc: {error}", file=sys.stderr)
-        raise SystemExit(1)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(run())

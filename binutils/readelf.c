@@ -205,13 +205,13 @@ static void debug_info(const char *path)
 
 int main(int argc, char **argv)
 {
-    const char *slash = strrchr(argv[0], '/'), *hex = NULL;
+    const char *hex = NULL;
     static const struct option options[] = {
         {"all", 0, 0, 'a'}, {"file-header", 0, 0, 'h'}, {"sections", 0, 0, 'S'}, {"segments", 0, 0, 'l'},
         {"symbols", 0, 0, 's'}, {"syms", 0, 0, 's'}, {"hex-dump", 1, 0, 'x'}, {"debug-dump", 0, 0, 'w'},
         {"help", 0, 0, 'H'}, {0, 0, 0, 0}
     };
-    tool = slash ? slash + 1 : argv[0];
+    tool = tool_name(argv[0]);
     bool h = false, S = false, l = false, s = false, w = false;
     int c;
     while ((c = getopt_long(argc, argv, "ahlSsx:w", options, NULL)) != -1)

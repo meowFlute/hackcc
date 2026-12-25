@@ -77,12 +77,12 @@ static void strip(const char *in, const char *out, bool all)
 
 int main(int argc, char **argv)
 {
-    const char *slash = strrchr(argv[0], '/'), *output = NULL;
+    const char *output = NULL;
     static const struct option options[] = {
         {"input-target", 1, 0, 'I'}, {"output-target", 1, 0, 'O'}, {"strip-debug", 0, 0, 'g'},
         {"strip-all", 0, 0, 'S'}, {"help", 0, 0, 'h'}, {0, 0, 0, 0}
     };
-    tool = slash ? slash + 1 : argv[0];
+    tool = tool_name(argv[0]);
     bool stripping = strstr(tool, "strip") != NULL, debug = false, all = false;
     Format from = FMT_AUTO, to = FMT_AUTO;
     int c;

@@ -931,9 +931,8 @@ def assemble(assembly, output, portable=None):
 
 
 def version():
-    """Of a release; a clone of the repository has none."""
-    file = ROOT / "VERSION"
-    return file.read_text().strip() if file.is_file() else "(not a release)"
+    """A package also names the commit that it was made from."""
+    return (ROOT / "VERSION").read_text().strip()
 
 
 def main():

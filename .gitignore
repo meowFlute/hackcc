@@ -1,4 +1,5 @@
 build/
+/dist/
 *.o
 __pycache__/
 /compiler/hack-cpp

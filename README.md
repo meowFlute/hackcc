@@ -28,6 +28,21 @@ See the
 [status](toolchain/docs/implementation-status.md) for what works, and [AGENTS.md](AGENTS.md)
 to work on it.
 
+## Packages
+
+[Releases](https://github.com/meowFlute/hackcc/releases) have it built, with nothing else
+to install:
+
+- **Linux** (Debian, Ubuntu; amd64, arm64): `sudo apt install ./hackcc_*.deb`
+- **macOS** (Apple silicon): unpack the `.tar.gz` and add its `bin` to `PATH`. The programs
+  are not signed: first run `xattr -dr com.apple.quarantine` on the directory.
+- **Windows** (x64): unpack the `.zip` and add its `bin` to `PATH`. They are not signed
+  here either, so Windows may ask before it runs them.
+
+The assembler is `hackasm` there.
+
+## Running programs
+
 To run programs, use [hackemu](https://github.com/meowFlute/hackemu), which has a
 debugger and a window with the Hack's screen. `make test` needs it, too: in `../hackemu`,
 or where `HACK_EMULATOR` says (the directory with `hack.c`).

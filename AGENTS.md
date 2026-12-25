@@ -15,6 +15,8 @@ prefers **C**; the driver and assembler are Python.
 | `binutils/` | `hack-objcopy` (makes the ELF, hex, ... files), `-objdump`, `-readelf`, `-nm`, ... |
 | `toolchain/runtime/` | arithmetic helpers (`hack_rt.s`), software floating point (`f_*.c`), libhack |
 | `toolchain/docs/` | [ABI](toolchain/docs/hack-c89-abi.md), [libhack](toolchain/docs/libhack-api.md), [C89 profile](toolchain/docs/c89-conformance.md), [**status, known gaps, how the back end works**](toolchain/docs/implementation-status.md) |
+| `packaging/` | `build.sh` makes the package for the system it runs on, `check.sh` tries one. `windows.h` has what Windows lacks of POSIX; keep that out of the sources |
+| `.github/workflows/` | `release.yml`: see below. `packages.yml`: tests and packages after every push; the packages must compile the same programs to the same words on every system |
 | `docs/hack_language_spec.md` | the instruction set |
 
 Related repositories: `hackemu` (emulators, debugger), `hackos`, `hack-games`, and
@@ -33,6 +35,15 @@ scripts/hack-cc -c a.c b.c              # a.o b.o (assembly text), to link later
 ../hackemu/emulator/hackemu -d R13 prog.elf     # main's result; -d SYMBOL, -t trace
 compiler/hack-ccom -std=gnu89 -g -mO1 -xtemps - < preprocessed.c     # one file's assembly
 ```
+
+## Releases
+
+1. Write the new number in `VERSION` and push. `packages.yml` tests and packages it.
+2. On GitHub: Actions, *release*, *Run workflow*. It makes a draft release of the packages
+   of that run, without building again. It refuses a commit that has not passed.
+3. Edit the draft and publish it. Only then does GitHub make the tag, `v` and the number.
+
+`packaging/build.sh` makes the package here, in `dist/`.
 
 ## The compiler
 

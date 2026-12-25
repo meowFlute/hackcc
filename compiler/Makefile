@@ -18,7 +18,12 @@ hack-ccom: $(FRONT:%=$(O)/%.o) $(BACK:%=$(O)/%.o)
 hack-cpp: $(O)/cpp.o $(O)/token.o $(O)/cpc.o $(O)/tempfile.o $(O)/bltin.o $(O)/compat.o
 	$(CC) $(CFLAGS) -o $@ $^
 
-$(O)/%.o: %.c $(wildcard hack/*.h $(CCOM)/*.h pcc/*/*.h) $(O)/cgram.c
+HEADERS = $(wildcard hack/*.h $(CCOM)/*.h pcc/*/*.h) $(O)/cgram.c
+$(O)/%.o: %.c $(HEADERS)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+# The generated ones: make 3.81, which macOS has, does not find them with vpath before
+# they exist, and would use its own rule.
+$(O)/cgram.o $(O)/scan.o $(O)/bltin.o: $(O)/%.o: $(O)/%.c $(HEADERS)
 	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
 $(O)/cgram.c: $(CCOM)/cgram.y
 	@mkdir -p $(O)

@@ -334,6 +334,8 @@ fastcmnt2(register int ch)
 
 	incmnt = 1;
 	if (ch == '/') { /* C++ comment */
+		if (cstd == SC89)
+			warning("C89 does not have // comments");
 		while ((ch = qcchar()) != '\n')
 			;
 		unch(ch);
@@ -643,6 +645,9 @@ fastscan(void)
 
 			case F_SLASH:
 				if (*s == '/') { /* C++-style comment */
+					if (cstd == SC89)
+						warning("C89 does not have //"
+						    " comments");
 					s--; /* skip first / */
 					if (Cflag)
 						s = ifiles->rdp->line +
@@ -1350,7 +1355,7 @@ cpperror(void)
 		return;
 	fflush(stdout);
 
-	fprintf(stderr, "#error");
+	fprintf(stderr, "%s:%d: error: #error", ifiles->fname, ifiles->lineno);
 	prwoe();
 	exit(1);
 }
@@ -1361,7 +1366,8 @@ cppwarning(void)
 
 	if (flslvl)
 		return;
-	fprintf(stderr, "#warning");
+	fprintf(stderr, "%s:%d: warning: #warning", ifiles->fname,
+	    ifiles->lineno);
 	prwoe();
 }
 
@@ -1377,8 +1383,10 @@ undefstmt(void)
 	if (!ISID0(ch = fastspc()))
 		error("bad #undef");
 	bp = readid(ch);
-	if ((np = lookup(bp, FIND)) != NULL)
+	if ((np = lookup(bp, FIND)) != NULL) {
+		reserved(np);
 		np->macoff = 0;
+	}
 	chknl(0);
 }
 

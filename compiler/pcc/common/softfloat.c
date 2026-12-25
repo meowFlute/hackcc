@@ -1096,6 +1096,16 @@ soft_div(SFP x1p, SFP x2p, TWORD t)
 /*
  * Return true if fp number is zero. Easy.
  */
+/* Is it infinite as a number of type t? */
+int
+soft_isinf(SFP sfp, TWORD t)
+{
+	SF sf = *sfp;
+
+	soft_fp2fp(&sf, t);
+	return LDBLPTR->classify(&sf) == SOFT_INFINITE;
+}
+
 int
 soft_isz(SFP sfp)
 {

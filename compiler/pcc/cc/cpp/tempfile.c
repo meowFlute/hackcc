@@ -38,8 +38,17 @@ templine(struct rdline *rdp)
 	if ((rdp->len = getline(&rdp->line, &rdp->alen, rdp->fp)) == -1)
 		return NULL;
 #endif
-	if (rdp->line[rdp->len-1] != '\n')
+	if (rdp->line[rdp->len-1] != '\n') {
 		warning("line do not end with newline");
+#ifndef HAVE_FGETLN
+		/* The scanner stops at a newline only. */
+		if ((size_t)rdp->len + 2 > rdp->alen)
+			rdp->line = xrealloc(rdp->line, rdp->alen =
+			    rdp->len + 2);
+		rdp->line[rdp->len++] = '\n';
+		rdp->line[rdp->len] = 0;
+#endif
+	}
 	rdp->curpos = rdp->line;
 	return rdp;
 }

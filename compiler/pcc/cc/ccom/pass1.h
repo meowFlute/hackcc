@@ -104,6 +104,8 @@ extern	char *scnames(int);
 #define	SASG		04000	/* symbol is assigned to already */
 #define	SINREG		010000	/* variable is put in reg */
 
+#define	SREGISTER	020000	/* declared register */
+
 	/* alignment of initialized quantities */
 #ifndef AL_INIT
 #define	AL_INIT ALINT
@@ -222,6 +224,7 @@ extern	int xinline;
 extern	int bdebug, ddebug, edebug, idebug, ndebug;
 extern	int odebug, pdebug, sdebug, tdebug, xdebug;
 
+void c89warn(const char *);
 enum cstd { STRAD, SC89, SGNU89, SC99, SGNU99, SC11, SGNU11, };
 extern enum cstd cstd;
 

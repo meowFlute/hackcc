@@ -499,8 +499,21 @@ savch(int ch)
  * save value as 3-digit octal escape sequence
  */
 static void
-voct(unsigned int v)
+voct(unsigned int v, int escaped)
 {
+	int i;
+
+	/*
+	 * Not to be taken for a part of a UTF-8 character, or too large.
+	 * esccon() knows this form.
+	 */
+	if (escaped && v > 0177) {
+		savch('\\');
+		savch('\001');
+		for (i = 12; i >= 0; i -= 4)
+			savch('a' + (v >> i & 15));
+		return;
+	}
 	savch('\\');
 	savch(((v & 0700) >> 6) + '0');
 	savch(((v & 0070) >> 3) + '0');
@@ -545,9 +558,9 @@ stradd(char *old, char *new)
 
 	while (*new != '\"') {
 		if (*new == '\\') {
-			voct(esccon(&new));
+			voct(esccon(&new), 1);
 		} else if (*new < ' ' || *new > '~') {
-			voct(*(unsigned char *)new++);
+			voct(*(unsigned char *)new++, 0);
 		} else {
 			savch(*new++);
 		}

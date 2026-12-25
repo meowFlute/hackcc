@@ -1,0 +1,1049 @@
+#!/usr/bin/env python3
+"""Compile and link C translation units for the Hack computer."""
+
+import argparse
+import collections
+import heapq
+import itertools
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PREPROCESSOR = ROOT / "compiler" / "hack-cpp"
+COMPILER = ROOT / "compiler" / "hack-ccom"
+ASSEMBLER = ROOT / "scripts" / "hackasm.py"
+DEFAULT_INCLUDE = ROOT / "toolchain" / "include"
+RUNTIME_DIR = ROOT / "toolchain" / "runtime"
+OBJCOPY = ROOT / "binutils" / "hack-objcopy"
+ASM_HELPERS = RUNTIME_DIR / "hack_rt.s"
+
+MIN_STACK_WORDS = 256
+GENERAL_RAM_END = 16384
+
+
+# hack-ccom has -mO0, -mO1 and -mOs.
+OPT_LEVELS = {"0": "0", "1": "1", "2": "1", "s": "s"}
+
+
+# Runtime sources that define functions under other names.
+RUNTIME_SOURCES = {
+    "malloc.c": ["free"],
+    "hack_console.c": ["hack_putc", "hack_screen_clear", "hack_cursor",
+                       "hack_column", "hack_row", "hack_invert"],
+    "f_core.c": ["__hack_funpack", "__hack_fpack", "__hack_fnormalize",
+                 "__hack_fdouble", "__hack_fshift", "__hack_fnan",
+                 "__hack_finf", "__hack_fzero"],
+    "f_add.c": ["__hack_f64_add"],
+    "f_mul.c": ["__hack_f64_mul"],
+    "f_div.c": ["__hack_f64_div"],
+    "f_cmp.c": ["__hack_f64_cmp"],
+    "f_int.c": ["__hack_f64_from_s32", "__hack_f64_from_u32",
+                "__hack_f64_to_32"],
+    "f_single.c": ["__hack_f32_widen_a", "__hack_f32_widen_b",
+                   "__hack_f32_narrow"],
+}
+# Sizes of the __hack_v_* words that are not single words.
+HELPER_VARIABLES = {"__hack_v_fa": 4, "__hack_v_fb": 4}
+
+
+def startup_code(static_end):
+    stack_start = max(256, static_end)
+    if stack_start + MIN_STACK_WORDS > GENERAL_RAM_END:
+        raise ValueError(
+            f"static data leaves less than {MIN_STACK_WORDS} words for stack"
+        )
+    clear = ""
+    if static_end > 16:
+        # Clear [16, static_end); RAM[2] is the cursor.
+        clear = (
+            f"@{static_end}\nD=A\n@2\nM=D\n"
+            "($clear)\n@2\nAM=M-1\nM=0\n@16\nD=A\n@2\nD=M-D\n"
+            "@$clear\nD;JGT\n"
+        )
+    return (
+        clear
+        + f"@{stack_start}\nD=A\n@SP\nM=D\n@LCL\nM=0\n@13\nM=0\n"
+    )
+
+
+ENTRY = """\
+@$halt
+D=A
+@SP
+M=M+1
+A=M-1
+M=D
+@main
+0;JMP
+"""
+HALT = """\
+($halt)
+@$halt
+0;JMP
+"""
+
+META = re.compile(
+    r"^\s*\.(var|init|reloc|func)\b(?:\s+(.*?))?\s*$"
+)
+# Debug information about variables. The runtime keeps only what is needed to
+# find the callers of its functions.
+VARIABLE_INFO = re.compile(r"^\.(lvar|lv|struct|member|gvar|ftype) .*\n", re.M)
+STRUCT = re.compile(r"\{(\d+)\}")
+SYMBOL = r"[A-Za-z_.$:][A-Za-z0-9_.$:]*"
+REFERENCE = re.compile(r"\s*@(" + SYMBOL + r")([+-]\d+)?\s*$")
+LOC = re.compile(r"^\.loc (\d+) (.+)$", re.M)
+LABEL = re.compile(r"\s*\((" + SYMBOL + r")\)\s*$")
+
+
+def _static_symbol_name(prefix, name):
+    return f"{prefix}_{name}"
+
+
+def _replace_symbols(line, names):
+    """Rename the symbol of an A-instruction or label line."""
+    match = REFERENCE.match(line)
+    if match and match.group(1) in names:
+        return f"@{names[match.group(1)]}{match.group(2) or ''}"
+    match = LABEL.match(line)
+    if match and match.group(1) in names:
+        return f"({names[match.group(1)]})"
+    return line
+
+
+def labels_in(assembly):
+    return {m.group(1) for m in map(LABEL.match, assembly.splitlines()) if m}
+
+
+def references_in(assembly):
+    return {m.group(1)
+            for m in map(REFERENCE.match, assembly.splitlines()) if m}
+
+
+def load_asm_helpers():
+    """Map every global symbol of hack_rt.s to its section's text."""
+    sections = {}
+    names, lines = [], []
+
+    def finish():
+        if names:
+            local = {name: f"{names[0]}{name}" for name in labels_in(
+                "\n".join(lines)) if name.startswith(".")}
+            text = "".join(_replace_symbols(line, local) + "\n"
+                           for line in lines)
+            for name in names:
+                sections[name] = (names[0], text)
+
+    for line in ASM_HELPERS.read_text().splitlines():
+        line = line.split("//", 1)[0].strip()
+        if line.startswith(".section"):
+            finish()
+            names, lines = line.split()[1:], []
+        elif line:
+            lines.append(line)
+    finish()
+    return sections
+
+
+def compile_unit(source, include_dirs=None, defines=None, optimize="0",
+                 std=None, show_warnings=False):
+    """Return the assembly text of a C file."""
+    options = [f"-mO{optimize}"] + (["-xtemps"] if optimize != "0" else [])
+    result = subprocess.run(
+        [str(PREPROCESSOR), f"-std={std or 'gnu89'}",
+         *(["-T"] if std else []),
+         *(f"-I{directory}"
+           for directory in [*(include_dirs or []), DEFAULT_INCLUDE]),
+         *(f"-D{define}" for define in defines or []), str(source)],
+        capture_output=True)
+    messages = result.stderr
+    if not result.returncode:
+        result = subprocess.run(
+            [str(COMPILER), f"-std={std or 'gnu89'}", *options, "-"],
+            input=result.stdout, capture_output=True)
+        messages += result.stderr
+    if messages and (show_warnings or result.returncode):
+        sys.stderr.write(messages.decode(errors="replace"))
+    if result.returncode:
+        raise ValueError(f"cannot compile {source}")
+    return LOC.sub(
+        lambda m: f".loc {m.group(1)} "
+                  f"{os.path.abspath(m.group(2).strip(chr(34)))}",
+        result.stdout.decode())
+
+
+def rename_debug(line, names, unit):
+    """Make static symbols and struct numbers in debug directives unique."""
+    words = line.split()
+
+    def number(match):
+        return "{%s}" % unit_struct(match.group(1))
+
+    def unit_struct(index):
+        return f"{unit}_{index}"
+
+    if words[0] in (".struct", ".member"):
+        words[1] = unit_struct(words[1])
+        if words[0] == ".member":
+            words[3] = STRUCT.sub(number, words[3])
+    elif words[0] in (".gvar", ".ftype"):
+        words[1] = names.get(words[1], words[1])
+        words[2] = STRUCT.sub(number, words[2])
+    elif words[0] == ".lvar":
+        words[2] = STRUCT.sub(number, words[2])
+        words[4:] = [names.get(name, name) for name in words[4:]]
+    return " ".join(words)
+
+
+def collect_unit(assembly, source):
+    unit_id = hashlib.sha256(str(source.resolve()).encode()).hexdigest()[:10]
+    prefix = "__hu" + unit_id
+    vars_found = []
+    initializers = []
+    local_names = set()
+    functions = {}
+    source_lines = []
+
+    for line in assembly.splitlines():
+        match = META.match(line)
+        if not match:
+            source_lines.append(line)
+            continue
+        directive, args_text = match.groups()
+        args = (args_text or "").split()
+        if directive == "var":
+            if len(args) not in (2, 3):
+                raise ValueError(f"{source}: malformed .var directive: {line}")
+            name, size = args[:2]
+            scope = args[2] if len(args) == 3 else "global"
+            if scope not in ("static", "global"):
+                raise ValueError(f"{source}: unknown .var scope: {scope}")
+            if scope == "static":
+                local_names.add(name)
+            vars_found.append((name, int(size, 10), scope))
+        elif directive == "init":
+            if len(args) != 3:
+                raise ValueError(f"{source}: malformed .init directive: {line}")
+            initializers.append(("init", args[0], int(args[1]), int(args[2])))
+        elif directive == "reloc":
+            if len(args) != 4:
+                raise ValueError(f"{source}: malformed .reloc directive: {line}")
+            initializers.append(
+                ("reloc", args[0], int(args[1]), args[2], int(args[3]))
+            )
+        elif directive == "func":
+            if len(args) != 2 or args[1] not in ("global", "static"):
+                raise ValueError(f"{source}: malformed .func directive: {line}")
+            functions[args[0]] = args[1]
+            if args[1] == "static":
+                local_names.add(args[0])
+
+    # Backend-generated labels are local to a compilation unit as well.
+    local_names |= {name for name in labels_in("\n".join(source_lines))
+                    if name.startswith(".L")}
+
+    symbol_map = {
+        name: _static_symbol_name(prefix, name)
+        for name in local_names
+    }
+
+    code = "\n".join(
+        rename_debug(line, symbol_map, unit_id) if VARIABLE_INFO.match(line + "\n")
+        else _replace_symbols(line, symbol_map) for line in source_lines)
+    if code and not code.endswith("\n"):
+        code += "\n"
+
+    rewritten_vars = [
+        (symbol_map.get(name, name), size)
+        for name, size, _scope in vars_found
+    ]
+    rewritten_initializers = []
+    for item in initializers:
+        if item[0] == "reloc":
+            kind, target, offset, value, addend = item
+            rewritten_initializers.append(
+                (kind, symbol_map.get(target, target), offset,
+                 symbol_map.get(value, value), addend)
+            )
+        else:
+            kind, target, offset, value = item
+            rewritten_initializers.append(
+                (kind, symbol_map.get(target, target), offset, value)
+            )
+    rewritten_functions = {
+        symbol_map.get(name, name): scope
+        for name, scope in functions.items()
+    }
+    return rewritten_vars, rewritten_initializers, code, rewritten_functions
+
+
+UNPACK = """\
+@{first}
+D=A
+@2
+M=D
+@{start}
+D=A
+@3
+M=D
+($unpack)
+@2
+A=M
+D=M
+@4
+M=D
+@255
+D=D&A
+@3
+M=M+1
+A=M-1
+M=D
+@8
+D=A
+@9
+M=D
+@13
+M=0
+($unpack_bit)
+@13
+D=M
+M=D+M
+@4
+D=M
+M=D+M
+@$unpack_zero
+D;JGE
+@13
+M=M+1
+($unpack_zero)
+@9
+MD=M-1
+@$unpack_bit
+D;JGT
+@13
+D=M
+@3
+M=M+1
+A=M-1
+M=D
+@2
+MD=M+1
+@{end}
+D=D-A
+@$unpack
+D;JLT
+"""
+
+
+def pack_initializers(variables, initializers):
+    """Text takes four instructions per character to store. Move the variables
+    with only small values to the start of RAM and store two values at a time:
+    the second in bits 8-14. A loop then spreads them. Returns the variables in
+    their new order, the remaining initializers and the code."""
+    values, excluded = {}, set()
+    for item in initializers:
+        if item[0] == "init" and 0 <= item[3] & 0xFFFF <= 127:
+            values.setdefault(item[1], {})[item[2]] = item[3] & 0xFFFF
+        else:
+            excluded.add(item[1])
+    packed = []
+    for name, size in variables:
+        words = values.get(name, {})
+        plain = sum(2 if v == 1 else 4 for v in words.values() if v)
+        if name not in excluded and plain > 2 * size:
+            packed.append((name, size, plain))
+    total = sum(size for _name, size, _plain in packed)
+    count = (total + 1) // 2
+    if sum(plain for *_, plain in packed) <= 4 * count + UNPACK.count("\n"):
+        return variables, initializers, ""
+    data = []
+    for name, size, _plain in packed:
+        data += [values[name].get(offset, 0) for offset in range(size)]
+    data.append(0)
+    # The pairs go to the end of the area, so spreading them from its start
+    # never overwrites one that is still needed.
+    first = 16 + total - count
+    code = [f"@{data[2 * i] | data[2 * i + 1] << 8}\nD=A\n@{first + i}\nM=D\n"
+            for i in range(count)]
+    code.append(UNPACK.format(first=first, start=16, end=16 + total))
+    names = {name for name, *_ in packed}
+    return ([(n, s) for n, s, _plain in packed]
+            + [v for v in variables if v[0] not in names],
+            [i for i in initializers if i[1] not in names], "".join(code))
+
+
+# Canonical Huffman decoder. R2: next word of code, R3: where to store, R4: bits
+# that are left of a word, R5: their number, R6: place among the codes of this
+# length, R7: value so far, R8: number of codes of a length, R9: their symbols.
+INFLATE = """\
+@{code}
+D=A
+@2
+M=D
+@16
+D=A
+@3
+M=D
+@5
+M=0
+@7
+M=0
+($inflate)
+@{table}
+D=A
+@8
+M=D
+@{symbols}
+D=A
+@9
+M=D
+@6
+M=0
+($inflate_bit)
+@5
+MD=M-1
+@$inflate_shift
+D;JGE
+@15
+D=A
+@5
+M=D
+@2
+M=M+1
+A=M-1
+D=M
+@4
+M=D
+($inflate_shift)
+@6
+D=M
+M=D+M
+@4
+D=M
+M=D+M
+@$inflate_zero
+D;JGE
+@6
+M=M+1
+($inflate_zero)
+@8
+M=M+1
+A=M-1
+D=M
+@9
+M=D+M
+@6
+MD=M-D
+@$inflate_bit
+D;JGE
+@9
+A=D+M
+D=M
+@7
+M=D+M
+@127
+D=D-A
+@$inflate_last
+D;JLE
+@127
+D=A+1
+@7
+MD=M-D
+{times128}@$inflate
+0;JMP
+($inflate_last)
+@7
+D=M
+M=0
+@3
+M=M+1
+A=M-1
+M=D
+D=A+1
+@{end}
+D=D-A
+@$inflate
+D;JLT
+"""
+
+
+def store_constant(value, address):
+    if value < 0x8000:
+        return f"@{value}\nD=A\n@{address}\nM=D\n"
+    return f"@{~value & 0xFFFF}\nD=!A\n@{address}\nM=D\n"
+
+
+def code_lengths(symbols):
+    """The length of the Huffman code of each symbol."""
+    count = collections.Counter(symbols)
+    lengths = dict.fromkeys(count, 0)
+    trees = [(n, symbol, [symbol]) for symbol, n in count.items()]
+    heapq.heapify(trees)
+    while len(trees) > 1:
+        n, _, a = heapq.heappop(trees)
+        m, order, b = heapq.heappop(trees)
+        for symbol in a + b:
+            lengths[symbol] += 1
+        heapq.heappush(trees, (n + m, order, a + b))
+    return lengths
+
+
+def deflate_initializers(variables, initializers):
+    """The same as pack_initializers, with a Huffman code. A value is a digit of
+    7 bits; larger ones have others before it, which are marked by adding 128.
+    Returns None if that is not possible."""
+    values, excluded = {}, set()
+    for item in initializers:
+        if item[0] == "init":
+            values.setdefault(item[1], {})[item[2]] = item[3] & 0xFFFF
+        else:
+            excluded.add(item[1])
+    packed = [(name, size) for name, size in variables
+              if name not in excluded and size < 2 * sum(
+                  map(bool, values.get(name, {}).values()))]
+    total = sum(size for _name, size in packed)
+    static_end = 16 + sum(size for _name, size in variables)
+    symbols, position = [], []          # position: after each value
+    for name, size in packed:
+        for offset in range(size):
+            value = values[name].get(offset, 0)
+            digits = [value & 127]
+            while value > 127:
+                value >>= 7
+                digits.append(128 + (value & 127))
+            symbols += digits[::-1]
+            position.append(len(symbols))
+    lengths = code_lengths(symbols)
+    if len(lengths) < 2:
+        return None
+    longest = max(lengths.values())
+    ordered = sorted(lengths, key=lambda symbol: (lengths[symbol], symbol))
+    table = [list(lengths.values()).count(n + 1) for n in range(longest)]
+    codes, code, last = {}, 0, 0
+    for symbol in ordered:
+        code <<= lengths[symbol] - last
+        last = lengths[symbol]
+        codes[symbol] = f"{code:0{last}b}"
+        code += 1
+    bits, ends = [], []
+    used = 0
+    for symbol in symbols:
+        bits.append(codes[symbol])
+        used += len(codes[symbol])
+        ends.append(used)
+    bits = "".join(bits)
+    words = [int(bits[i:i + 16].ljust(16, "0"), 2)
+             for i in range(0, len(bits), 16)]
+    # The code is at the end of the area. Writing must not overtake reading.
+    first = 16 + total - len(words)
+    if any(16 + i >= first + -(-ends[n - 1] // 16)
+           and -(-ends[n - 1] // 16) < len(words)
+           for i, n in enumerate(position)):
+        return None
+    # The table is where the stack will be.
+    table += ordered
+    place = max(static_end, 256)
+    if place + len(table) + 1 > GENERAL_RAM_END or max(table) > 255:
+        return None
+    pairs = (len(table) + 1) // 2
+    padded = table + [0]
+    start = place + len(table) - pairs
+    text = "".join(store_constant(padded[2 * i] | padded[2 * i + 1] << 8,
+                                  start + i) for i in range(pairs))
+    text += UNPACK.format(first=start, start=place, end=place + len(table))
+    text += "".join(store_constant(word, first + i)
+                    for i, word in enumerate(words))
+    text += INFLATE.format(code=first, table=place, symbols=place + longest,
+                           times128="M=D+M\nD=M\n" * 7, end=16 + total)
+    names = {name for name, _size in packed}
+    return (packed + [v for v in variables if v[0] not in names],
+            [i for i in initializers if i[1] not in names], text)
+
+
+def smallest_initializers(variables, initializers, deflate):
+    ways = [pack_initializers(variables, initializers)]
+    if deflate:
+        ways.append(deflate_initializers(variables, initializers))
+    return min(filter(None, ways), key=lambda way: sum(
+        line[:1] != "(" for line in
+        (way[2] + initialization_code(way[1])).splitlines()))
+
+
+SHARED_RETURN = "__hack_v_shared"
+FRAME_LABELS = itertools.count()
+
+
+
+def ignores_registers(instructions):
+    """Whether code certainly does not use what is in A and D before it."""
+    if not instructions[0].startswith("@"):
+        return False
+    for instruction in instructions:
+        if instruction.startswith("@"):
+            continue
+        target, equals, value = instruction.partition("=")
+        if not equals or "D" in value or ";" in value:
+            return False
+        if "D" in target:
+            return True
+    return False
+
+
+PUSH = ["@SP", "AM=M+1", "A=A-1", "M=D"]
+
+
+def share_calls(units, shared):
+    """Make code smaller, for -Os: where a function is called from several
+    places, push the last argument and the return address in a helper."""
+    def calls(text):
+        """Yield start, end, function, label and whether D is an argument."""
+        for i in range(4, len(text) - 8):
+            if (text[i + 7] == "0;JMP" and text[i + 2:i + 6] == PUSH
+                    and text[i + 1] == "D=A"
+                    and text[i + 8] == f"({text[i][1:]})"
+                    and not text[i + 6].startswith("@__hack_")):
+                with_argument = text[i - 4:i] == PUSH
+                yield (i - 4 if with_argument else i, i + 8, text[i + 6][1:],
+                       text[i], with_argument)
+
+    split = []
+    count = collections.Counter()
+    for unit in units:
+        lines = unit.splitlines()
+        at = [i for i, line in enumerate(lines)
+              if line and line[0] != "." and not line.startswith("//")]
+        found = list(calls([lines[i].strip() for i in at]))
+        split.append((lines, at, found))
+        count.update((name, argument) for _, _, name, _, argument in found)
+    result = []
+    for lines, at, found in split:
+        code, position = [], 0
+        for start, end, name, label, argument in found:
+            if count[name, argument] < 2 + (not argument):
+                continue
+            helper = f"$call{int(argument)}_{name}"
+            if helper not in shared and argument:
+                shared[helper] = (f"({helper})\n@4\nM=D\n@{name}\nD=A\n"
+                                  "@$call_with\n0;JMP\n")
+                push = "\n".join(PUSH) + "\n"
+                shared["$call_with"] = (
+                    "($call_with)\n@2\nM=D\n@3\nD=M\n" + push
+                    + "@4\nD=M\n" + push + "@2\nA=M\n0;JMP\n")
+            elif helper not in shared:
+                shared[helper] = (f"({helper})\n" + "\n".join(PUSH)
+                                  + f"\n@{name}\n0;JMP\n")
+            debug = [line for line in lines[at[start]:at[end]]
+                     if line.startswith(".")]
+            code += lines[position:at[start]]
+            code += [line for line in debug if line.startswith(".loc ")]
+            code += (["@3", "M=D"] if argument else []) + [
+                label, "D=A", f"@{helper}", "0;JMP"]
+            code += [line for line in debug
+                     if not line.startswith((".loc ", ".sp "))]
+            position = at[end]
+        result.append("\n".join(code + lines[position:]) + "\n")
+    return result
+
+
+RETURN = ["@SP", "AM=M-1", "A=M", "0;JMP"]
+
+
+def exit_helper(shared, words, value):
+    """Add the code that returns from a function: remove `words` of arguments
+    and load the result into D. With `value`, D is the result. Returns its
+    name."""
+    name = f"$return{words}"
+    shared[name] = (f"({name})\n@SP\nAM=M-1\nD=M\n@2\nM=D\n"
+                    + ("@SP\n" + "M=M-1\n" * words if words else "")
+                    + "@13\nD=M\n@2\nA=M\n0;JMP\n")
+    if value:
+        target, name = name, f"$value{words}"
+        shared[name] = f"({name})\n@13\nM=D\n@{target}\n0;JMP\n"
+    return name
+
+
+def share_returns(units, functions, initializers, shared):
+    """Make code smaller, for -Os: a function removes its arguments from the
+    stack and returns the result in D as well, so its callers need not do it.
+    That is for functions of which all calls are known."""
+    split, returns, sites = [], {}, collections.defaultdict(list)
+    references = collections.Counter(
+        item[3] for item in initializers if item[0] == "reloc")
+    names = collections.Counter()
+    for number, unit in enumerate(units):
+        lines = unit.splitlines()
+        at = [i for i, line in enumerate(lines)
+              if line and line[0] != "." and not line.startswith("//")]
+        text = [lines[i].strip() for i in at] + [""] * 12
+        split.append((lines, at, text))
+        function = None
+        for i, line in enumerate(text):
+            if line[:1] == "(" and line[1:-1] in functions:
+                function = line[1:-1]
+                returns[function] = []
+            elif line[:1] == "@":
+                references[re.split(r"[+-]", line[1:])[0]] += 1
+            if line != "0;JMP" or function is None:
+                continue
+            if text[max(i - 3, 0):i + 1] == RETURN:
+                returns[function].append((number, i - 3))
+            elif not text[i - 1].startswith("@"):
+                returns[function].append(None)      # by some other way
+            if (text[i - 5:i - 1] == PUSH and text[i - 6] == "D=A"
+                    and text[i + 1] == f"({text[i - 7][1:]})"):
+                k = i + 2
+                words = 0
+                if text[k] == "@SP":
+                    while text[k + 1 + words] == "M=M-1":
+                        words += 1
+                    if text[k + 1 + words][:1] not in "@(":
+                        words = 0
+                sites[text[i - 1][1:]].append((number, k, words))
+    edits = [{} for _ in units]         # index in `at`: (end, instructions)
+    exits = []
+    for name, found in returns.items():
+        # The runtime's assembly functions have a return of their own.
+        if None in found or name.startswith("__hack_"):
+            continue
+        calls = sites[name]
+        known = (found and calls and name != "main"
+                 and references[name] == len(calls))
+        words = min(n for *_, n in calls) if known else 0
+        if known:
+            for number, k, n in calls:
+                text = split[number][2]
+                if words:
+                    rest = ["@SP"] + ["M=M-1"] * (n - words)
+                    edits[number][k] = (k + 1 + n, rest if n > words else [])
+                k += 1 + n if n else 0
+                if (text[k:k + 2] == ["@13", "D=M"]
+                        and text[k + 2][:1] in "@("):
+                    edits[number][k] = (k + 2, [])
+        for number, k in found if known else []:
+            value = split[number][2][k - 2:k] == ["@13", "M=D"]
+            exits.append((number, k, words, value))
+    common = collections.Counter(exit_[2:] for exit_ in exits)
+    for number, k, words, value in exits:
+        value = value and common[words, value] > 2
+        name = exit_helper(shared, words, value)
+        edits[number][k - 2 * value] = (k + 4, [f"@{name}", "0;JMP"])
+    result = []
+    for (lines, at, _text), changes in zip(split, edits):
+        code, position = [], 0
+        for start, (end, instructions) in sorted(changes.items()):
+            code += lines[position:at[start]] + instructions
+            position = at[end - 1] + 1
+            code += [line for line in lines[at[start]:position]
+                     if line.startswith(".")]
+        result.append("\n".join(code + lines[position:]) + "\n")
+    return result
+
+
+def share_sequences(units, shared):
+    """Make code smaller, for -Os: turn sequences without jumps that occur often
+    into subroutines. They must not need A and D, which take the return address
+    there; D may be a result."""
+    split = []
+    for unit in units:
+        lines = unit.splitlines()
+        at = [i for i, line in enumerate(lines)
+              if line and line[0] != "." and not line.startswith("//")]
+        split.append((lines, at, [lines[i].strip() for i in at]))
+    text = []
+    origin = []
+    for number, (_lines, _at, unit) in enumerate(split):
+        text += unit + ["("]
+        origin += [(number, i) for i in range(len(unit) + 1)]
+
+    def shareable(start):
+        """The lengths from 6 on that a sequence starting here may have."""
+        loaded = False
+        for i in range(start, min(start + 24, len(text) - 1)):
+            line = text[i]
+            if line[0] != "@":
+                target, _, value = line.partition("=")
+                if line[0] == "(" or ";" in line or (
+                        "D" in value and not loaded):
+                    return
+                loaded = loaded or "D" in target
+            if i - start >= 5 and text[i + 1][0] in "@(":
+                yield i + 1 - start
+
+    found = collections.defaultdict(list)
+    for start, line in enumerate(text):
+        if line[0] == "@":
+            for length in shareable(start):
+                found[tuple(text[start:start + length])].append(start)
+    edits = [{} for _ in units]
+    used = [False] * len(text)
+
+    def free(sequence):
+        """The places that do not overlap each other or used ones."""
+        places, end = [], 0
+        for start in found[sequence]:
+            if start >= end and not any(used[start:start + len(sequence)]):
+                places.append(start)
+                end = start + len(sequence)
+        return places
+
+    def gain(sequence, places):
+        return (len(sequence) - 4) * len(places) - len(sequence) - 5
+
+    heap = [(-gain(q, places), q) for q, places in found.items()
+            if gain(q, places) > 0]
+    heapq.heapify(heap)
+    while heap:
+        expected, sequence = heapq.heappop(heap)
+        places = free(sequence)
+        now = gain(sequence, places)
+        if now <= 0:
+            continue
+        if now < -expected:
+            heapq.heappush(heap, (-now, sequence))
+            continue
+        name = f"$shared{len(shared)}"
+        shared[name] = "\n".join((f"({name})", f"@{SHARED_RETURN}", "M=D",
+                                  *sequence, f"@{SHARED_RETURN}", "A=M",
+                                  "0;JMP\n"))
+        for start in places:
+            end = start + len(sequence)
+            used[start:end] = [True] * len(sequence)
+            number, i = origin[start]
+            back = f"__frame_.L{next(FRAME_LABELS)}"
+            edits[number][i] = (i + len(sequence), [
+                f"@{back}", "D=A", f"@{name}", "0;JMP", f"({back})"])
+    result = []
+    for (lines, at, _text), changes in zip(split, edits):
+        code, position = [], 0
+        for start, (end, instructions) in sorted(changes.items()):
+            next_position = at[end - 1] + 1
+            debug = [line for line in lines[at[start]:next_position]
+                     if line.startswith(".")]
+            code += lines[position:at[start]]
+            # A variable that loses its place somewhere in there does so first.
+            first = {}
+            for line in debug:
+                if line.startswith(".lv "):
+                    first.setdefault(line.split()[1], line)
+            early = [line for line in first.values() if line.endswith(" o")]
+            code += early + instructions
+            code += [line for line in debug if line not in early]
+            position = next_position
+        result.append("\n".join(code + lines[position:]) + "\n")
+    return result
+
+
+def initialization_code(initializers):
+    """Store initial values; RAM is already cleared."""
+    code = []
+    for item in initializers:
+        if item[0] == "init":
+            _, symbol, offset, value = item
+            bits = value & 0xFFFF
+            if bits == 0:
+                continue
+            if bits in (1, 0xFFFF):
+                code.append(f"@{symbol}+{offset}\n"
+                            + ("M=1\n" if bits == 1 else "M=-1\n"))
+                continue
+            if bits < 0x8000:
+                code.append(f"@{bits}\nD=A\n")
+            else:
+                code.append(f"@{~bits & 0xFFFF}\nD=!A\n")
+        else:
+            _, symbol, offset, target, addend = item
+            code.append(f"@{target}{addend:+d}\nD=A\n")
+        code.append(f"@{symbol}+{offset}\nM=D\n")
+    return "".join(code)
+
+
+def check_linked_symbols(assembly, variables):
+    known = labels_in(assembly) | {name for name, _size in variables}
+    known |= {
+        "SP", "LCL", "ARG", "THIS", "THAT", "SCREEN", "KBD",
+        *(f"R{index}" for index in range(16)),
+    }
+    for lineno, line in enumerate(assembly.splitlines(), 1):
+        match = REFERENCE.match(line)
+        if match and match.group(1) not in known:
+            raise ValueError(
+                f"unresolved symbol '{match.group(1)}' at linked line {lineno}"
+            )
+
+
+def assemble(assembly, output):
+    subprocess.run([sys.executable, str(ASSEMBLER), "asm", "-", "-o",
+                    str(output), "-g"],
+                   input=assembly, check=True, text=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("sources", nargs="+", help="C source files")
+    parser.add_argument("-o", "--output", required=True, help="output file; its suffix selects the format:"
+                             " .elf with symbols and DWARF, .hex, .bin, .mem,"
+                             " or else ROM text plus OUTPUT.map")
+    parser.add_argument("-I", "--include", action="append", default=[],
+                        help="add an include search directory")
+    parser.add_argument("-D", "--define", action="append", default=[],
+                        help="define a preprocessor macro")
+    parser.add_argument("-c", "--compile-only", action="store_true",
+                        help="compile one source to an assembly object")
+    parser.add_argument("-O", dest="optimize", default="1",
+                        metavar="N",
+                        help="optimization level: 0, 1 (default; 2 is the same)"
+                             " or s for small code")
+    parser.add_argument("--std", choices=["c89", "c99"],
+                        help="c89: strict C89; c99: C99 as far as PCC has it"
+                             " (default: C89 plus GNU extensions)")
+    parser.add_argument("-w", "--no-warnings", action="store_true",
+                        help="do not print warnings")
+    parser.add_argument("-S", "--save-asm", metavar="FILE",
+                        help="also write the linked assembly")
+    args = parser.parse_args()
+    if args.optimize not in OPT_LEVELS:
+        parser.error(f"unknown optimization level {args.optimize}")
+    optimize = OPT_LEVELS[args.optimize]
+    if not (PREPROCESSOR.is_file() and COMPILER.is_file()):
+        parser.error(f"the compiler is not built; run make -C {ROOT}")
+
+    output = Path(args.output).resolve()
+    all_vars = []
+    all_initializers = []
+    all_functions = {}
+    units = []
+    include_dirs = [str(Path(path).resolve()) for path in args.include]
+    if args.compile_only:
+        if len(args.sources) != 1:
+            parser.error("-c accepts exactly one source file")
+        source = Path(args.sources[0]).resolve()
+        assembly = compile_unit(source, include_dirs, args.define, optimize,
+                                args.std, not args.no_warnings)
+        output.write_text(assembly)
+        return 0
+    for source_arg in args.sources:
+        source = Path(source_arg).resolve()
+        if source.suffix.lower() in (".o", ".hackobj", ".obj"):
+            assembly = source.read_text()
+        else:
+            assembly = compile_unit(source, include_dirs, args.define, optimize,
+                                args.std, not args.no_warnings)
+        var_decls, initializers, code, functions = collect_unit(assembly, source)
+        all_vars.extend(var_decls)
+        all_initializers.extend(initializers)
+        all_functions.update(functions)
+        units.append(f".unit {source}\n{code}")
+
+    if all_functions.get("main") != "global":
+        raise ValueError("no externally visible main function was defined")
+
+    runtime_helpers = {
+        path.stem: path for path in sorted(RUNTIME_DIR.glob("*.c"))
+    }
+    for filename, names in RUNTIME_SOURCES.items():
+        for name in names:
+            runtime_helpers[name] = RUNTIME_DIR / filename
+    asm_helpers = load_asm_helpers()
+    linked_helpers = set()
+    while True:
+        code = "".join(units)
+        defined = labels_in(code) | set(all_functions) | {
+            name for name, _size in all_vars
+        }
+        referenced = references_in(code)
+        referenced.update(
+            item[3] for item in all_initializers if item[0] == "reloc"
+        )
+        missing = sorted(referenced - defined)
+        progress = False
+        for name in missing:
+            if name.startswith("__hack_v_"):
+                all_vars.append((name, HELPER_VARIABLES.get(name, 1)))
+            elif name in asm_helpers:
+                section, text = asm_helpers[name]
+                if section in linked_helpers:
+                    continue
+                linked_helpers.add(section)
+                units.append(".unit -\n" + text)
+            elif name in runtime_helpers and name not in linked_helpers:
+                source = runtime_helpers[name]
+                assembly = compile_unit(source, optimize=(
+                    "s" if optimize == "s" else OPT_LEVELS["1"]))
+                # No source lines: the debugger steps over the runtime.
+                assembly = LOC.sub(".loc 0", assembly)
+                assembly = VARIABLE_INFO.sub("", assembly)
+                var_decls, initializers, helper_code, functions = (
+                    collect_unit(assembly, source))
+                if functions.get(name) != "global":
+                    raise ValueError(
+                        f"{source}: runtime helper must define global "
+                        f"function '{name}'"
+                    )
+                all_vars.extend(var_decls)
+                all_initializers.extend(initializers)
+                all_functions.update(functions)
+                units.append(".unit -\n" + helper_code)
+                linked_helpers.add(name)
+            else:
+                continue
+            progress = True
+            break
+        if not progress:
+            break
+
+    if args.optimize == "s":
+        shared = {}
+        units = share_returns(units, all_functions, all_initializers, shared)
+        units = share_calls(units, shared)
+        units = share_sequences(units, shared)
+        if any(name.startswith("$shared") for name in shared):
+            all_vars.append((SHARED_RETURN, 1))
+        units.append(".unit -\n" + "".join(shared.values()))
+        all_functions.update(dict.fromkeys(shared, "static"))
+    all_vars, all_initializers, unpack = smallest_initializers(
+        all_vars, all_initializers, args.optimize == "s")
+    static_end = 16 + sum(size for _name, size in all_vars)
+    startup = startup_code(static_end)
+    declarations = "".join(
+        f".var {symbol} {size}\n" for symbol, size in all_vars
+    ) + "".join(
+        f".func {name}\n" for name in [
+            *all_functions,
+            *(name for name, (section, _text) in asm_helpers.items()
+              if section in linked_helpers)]
+    )
+    linked_assembly = (
+        declarations
+        + startup
+        + unpack
+        + initialization_code(all_initializers)
+        + ENTRY
+        + "".join(units)
+        + ".unit -\n" + HALT
+    )
+    check_linked_symbols(linked_assembly, all_vars)
+    if args.save_asm:
+        Path(args.save_asm).write_text(linked_assembly)
+    if output.suffix not in (".elf", ".hex", ".bin", ".mem"):
+        assemble(linked_assembly, output)
+        return 0
+    if not OBJCOPY.is_file():
+        raise ValueError(f"{OBJCOPY} is missing; run make -C {OBJCOPY.parent}")
+    with tempfile.TemporaryDirectory() as scratch:
+        rom = Path(scratch) / "a.hack"
+        assemble(linked_assembly, rom)
+        subprocess.run([str(OBJCOPY), str(rom), str(output)], check=True)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"hack-cc: {error}", file=sys.stderr)
+        raise SystemExit(1)

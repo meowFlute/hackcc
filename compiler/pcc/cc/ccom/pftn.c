@@ -349,6 +349,9 @@ defid2(NODE *q, int class, char *astr)
 		if (astr)
 			addsoname(p, astr);
 		if (scl==USTATIC || (scl==EXTERN && blevel==0)) {
+			if (scl == EXTERN && !ISFTN(type))
+				werror("static declaration of %s follows"
+				    " another one", p->sname);
 			p->sclass = STATIC;
 			goto done;
 		}
@@ -411,7 +414,9 @@ defid2(NODE *q, int class, char *astr)
 	/*
 	 * Only allowed for automatic variables.
 	 */
-	if ((blevel == 2 && slev == 1) || blevel <= slev || class == EXTERN) {
+	if ((blevel == 2 && slev == 1) || blevel <= slev ||
+	    (class == EXTERN && (slev == 0 || p->sclass == EXTERN ||
+	    p->sclass == EXTDEF))) {
 		uerror("redeclaration of %s", p->sname);
 		return;
 	}
@@ -450,6 +455,7 @@ defid2(NODE *q, int class, char *astr)
 	} else switch (class) {
 
 	case REGISTER:
+		p->sflags |= SREGISTER;
 		p->sclass = class = AUTO;
 #ifndef PASS1
 		if (astr != NULL) {
@@ -986,6 +992,12 @@ soumemb(NODE *n, char *name, int class)
 	else
 		lsp->snext = sp;
 
+	if (ISARY(n->n_type) && n->n_df->ddim == NOOFFSET)
+		c89warn("flexible array members");
+	if (ISFTN(n->n_type)) {
+		uerror("member %s is a function", name);
+		n->n_type = INT;
+	}
 	n->n_sp = sp;
 	*sp->td = *n->n_td;
 
@@ -1731,7 +1743,7 @@ typwalk(NODE *p, void *arg)
 			else if (tc->type == INT)
 				break;
 			else if (tc->type == LONG)
-				tc->type = LONGLONG;
+				tc->type = LONGLONG, c89warn("long long");
 			else if (tc->type == DOUBLE)
 				tc->type = LDOUBLE;
 			else
@@ -1872,7 +1884,7 @@ static void
 tylkadd(union dimfun dim, union dimfun *df)
 {
 	df[numdfs++] = dim;
-	if (numdfs == MAXDF)
+	if (numdfs == MAXDF + 1)
 		uerror("too many dimensions (C11 5.2.4.1)");
 }
 
@@ -1983,6 +1995,19 @@ tymerge(NODE *typ, NODE *idp)
 	for (t = typ->n_type, j = typ->n_df; t&TMASK; t = DECREF(t))
 		if (ISARY(t) || ISFTN(t))
 			tylkadd(*j++, dfs);
+
+	for (t = idp->n_type, j = dfs; t & TMASK; t = DECREF(t)) {
+		if (ISARY(t)) {
+			if (DECREF(t) == VOID)
+				uerror("array of void");
+			if (j->ddim == 0)
+				c89warn("arrays of size 0");
+			if (ISARY(DECREF(t)) && j[1].ddim == NOOFFSET)
+				uerror("array of incomplete arrays");
+		}
+		if (ISARY(t) || ISFTN(t))
+			j++;
+	}
 
 	dimfuncnt += numdfs;
 	if (numdfs) {

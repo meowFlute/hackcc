@@ -1078,6 +1078,24 @@ strcvt(struct initctx *ctx, NODE *p)
 }
 
 /*
+ * Is this no constant expression?
+ */
+static int
+varies(P1ND *p)
+{
+	int o = p->n_op;
+
+	if (o == TEMP || o == CALL || o == UCALL || o == ASSIGN ||
+	    (o == NAME && !ISARY(p->n_type) && !ISFTN(p->n_type)) ||
+	    (o == UMUL && !ISARY(p->n_type)))
+		return 1;
+	if (o == ADDROF && p->n_left->n_op == NAME)
+		return 0;
+	return (coptype(o) != LTYPE && varies(p->n_left)) ||
+	    (coptype(o) == BITYPE && varies(p->n_right));
+}
+
+/*
  * Search for an initialization that reference itself (pre-eve).
  */
 static int
@@ -1123,6 +1141,8 @@ asginit(struct initctx *ctx, P1ND *p)
 
 	if (p)
 		p = eve(p);
+	if (p && ctx->psym->sclass == AUTO && varies(p))
+		c89warn("initializers in braces that are not constant");
 
 	/* convert string to array of char/wchar */
 	if (p && (DEUNSIGN(p->n_type) == ARY+CHAR ||

@@ -67,6 +67,8 @@
 #include "pass2.h"
 #include "unicode.h"
 
+extern int ndebug;
+
 # ifndef EXIT
 # define EXIT exit
 # endif
@@ -79,7 +81,7 @@ int savstringsz, newattrsz, nodesszcnt;
 int warniserr = 0;
 
 #ifndef WHERE
-#define	WHERE(ch) fprintf(stderr, "%s, line %d: ", ftitle, lineno);
+#define	WHERE(ch) fprintf(stderr, "%s:%d: ", ftitle, lineno);
 #endif
 
 static void
@@ -101,6 +103,7 @@ uerror(const char *s, ...)
 
 	va_start(ap, s);
 	WHERE('u');
+	fprintf(stderr, "error: ");
 	vfprintf(stderr, s, ap);
 	fprintf(stderr, "\n");
 	va_end(ap);
@@ -121,7 +124,7 @@ cerror(const char *s, ...)
 	/* give the compiler the benefit of the doubt */
 	if (nerrors && nerrors <= 30) {
 		fprintf(stderr,
-		    "cannot recover from earlier errors: goodbye!\n");
+		    "error: cannot recover from earlier errors: goodbye!\n");
 	} else {
 		fprintf(stderr, "compiler error: ");
 		vfprintf(stderr, s, ap);

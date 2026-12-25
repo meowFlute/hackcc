@@ -45,6 +45,10 @@ u82cp(char **q)
 	unsigned long c, r;
 	int i, sz;
 
+	/* An escape sequence in the source, see voct() */
+	if (t[0] == '\\' && t[1] == 1)
+		return esccon(q);
+
 	if (*t == '\\')
 		c = esccon((char **)&t);
 	else

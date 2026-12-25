@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Run every test, a few at a time: run-tests [-j N] [PATTERN]."""
+import argparse
+import concurrent.futures as cf
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+PATHS = [str(ROOT / "toolchain" / "tests"), str(ROOT / "binutils" / "tests")]
+sys.path[:0] = PATHS
+
+
+def names(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from names(item)
+        else:
+            yield item.id()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("-j", type=int, default=min(4, os.cpu_count() or 1))
+    parser.add_argument("pattern", nargs="?", default="")
+    args = parser.parse_args()
+    import emulator
+    emulator.build()
+    # Tests of one class that share files stay together.
+    groups = {}
+    for module in ("test_compiler", "test_c89", "test_binutils"):
+        for name in names(unittest.defaultTestLoader.loadTestsFromName(module)):
+            if args.pattern in name:
+                groups.setdefault(module if module == "test_binutils" else
+                                  name, []).append(name)
+    def run(tests):
+        return subprocess.run(
+            [sys.executable, "-B", "-m", "unittest", *tests],
+            capture_output=True, text=True,
+            env={**os.environ, "PYTHONPATH": os.pathsep.join(PATHS)})
+
+    # The long ones first
+    order = sorted(groups.values(), key=lambda g: "test_c89" not in g[0])
+    failed = 0
+    with cf.ThreadPoolExecutor(args.j) as pool:
+        for tests, result in zip(order, pool.map(run, order)):
+            if result.returncode:
+                failed += 1
+                sys.stdout.write(result.stderr)
+    print(f"{len(order)} groups of tests, {failed} failed")
+    return failed != 0
+
+
+sys.exit(main())

@@ -339,7 +339,9 @@ main(int argc, char *argv[])
 		p1nfree(p);
 	}
 #endif
+#ifndef NO_COMPLEX
 	complinit();
+#endif
 	kwinit();
 #ifndef NO_BUILTIN
 	builtin_init();
@@ -362,7 +364,6 @@ main(int argc, char *argv[])
 #endif /* PASS2 */
 
 #ifndef PASS1
-	fregs = FREGS;	/* number of free registers */
 #ifdef PASS2
 	mainp2();
 #endif

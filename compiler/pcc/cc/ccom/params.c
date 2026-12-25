@@ -416,6 +416,8 @@ pr_tell(void)
 	return w;
 }
 
+static int nargs, nvoid;	/* counted by argeval() */
+
 /*
  * Write prototype info for one parameter.
  */
@@ -457,6 +459,8 @@ argeval(P1ND *p)
 	if (tw > BTMASK)
 		ptr2 = (uintptr_t)p->n_df;
 
+	nargs++;
+	nvoid += type == VOID;
 	pr_wr(type);
 	if ((intptr_t)ptr1 != -1)
 		pr_wptr(ptr1);
@@ -510,7 +514,10 @@ pr_arglst(P1ND *n)
 	if (pdebug)
 		printf("arglst: pos %d\n", arglistcnt/(int)sizeof(int));
 	pr_seek(arglistcnt);
+	nargs = nvoid = 0;
 	p1listf(n, argeval);
+	if (nvoid && nargs > 1)
+		uerror("void with other parameters");
 	pr_wr(TNULL);
 	arglistcnt = ftell(pr_file);
 	if (pdebug)
@@ -784,7 +791,8 @@ pr_callchk(struct symtab *sp, P1ND *f, P1ND *a)
 	isell = 0;
 	pr_seek(alp);
 	p1listf(a, protoarg);
-
+	if (isell == 0 && (t = pr_rd()) != TNULL && t != TELLIPSIS)
+		uerror("too few arguments");
 
 }
 

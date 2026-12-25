@@ -165,6 +165,8 @@
 int fun_inline;	/* Reading an inline function */
 int oldstyle;	/* Current function being defined */
 static struct symtab *xnf;
+static int tagseen;
+static int enumval(P1ND *);
 extern int enummer, tvaloff, inattr;
 extern struct rstack *rpole;
 static int alwinl;
@@ -274,6 +276,7 @@ struct savbc {
 	/* define types */
 %start ext_def_list
 
+%type <intval> block_item_list block_item optcomma
 %type <intval> ifelprefix ifprefix whprefix forprefix doprefix switchpart
 		xbegin
 %type <nodep> e .e term enum_dcl struct_dcl cast_type declarator
@@ -582,11 +585,15 @@ arg_param_list:	   declarator attr_var {
  * Declarations in beginning of blocks.
  */
 block_item_list:   block_item
-		|  block_item_list block_item
+		|  block_item_list block_item {
+			if ($2 && !$1)
+				c89warn("declarations after statements");
+			$$ = $1 && $2;
+		}
 		;
 
-block_item:	   declaration
-		|  statement { stmtfree(); }
+block_item:	   declaration { $$ = 1; }
+		|  statement { stmtfree(); $$ = 0; }
 		;
 
 /*
@@ -596,7 +603,13 @@ block_item:	   declaration
 /*
  * Variables are declared in init_declarator.
  */
-declaration:	   declaration_specifiers ';' { p1tfree($1); fun_inline = 0; }
+declaration:	   declaration_specifiers ';' {
+			if (!tagseen && !issyshdr)
+				werror("declaration of nothing");
+			tagseen = 0;
+			p1tfree($1);
+			fun_inline = 0;
+		}
 		|  declaration_specifiers init_declarator_list ';' {
 			p1tfree($1);
 			fun_inline = 0;
@@ -620,8 +633,13 @@ init_declarator_list:
 		}
 		;
 
-enum_dcl:	   enum_head '{' moe_list optcomma '}' { $$ = enumdcl($1); }
-		|  C_ENUM C_NAME {  $$ = enumref($2); }
+enum_dcl:	   enum_head '{' moe_list optcomma '}' {
+			if ($4)
+				c89warn("a comma at the end of an enum");
+			$$ = enumdcl($1);
+			tagseen = 1;
+		}
+		|  C_ENUM C_NAME {  $$ = enumref($2); tagseen = 1; }
 		;
 
 enum_head:	   C_ENUM { $$ = enumhd(NULL); }
@@ -634,14 +652,15 @@ moe_list:	   moe { moedef($1, enummer++); }
 
 moe:		   C_NAME
 		|  C_TYPENAME
-		|  C_NAME '=' e { enummer = con_e($3); $$ = $1; }
-		|  C_TYPENAME '=' e { enummer = con_e($3); $$ = $1; }
+		|  C_NAME '=' e { enummer = enumval($3); $$ = $1; }
+		|  C_TYPENAME '=' e { enummer = enumval($3); $$ = $1; }
 		;
 
 struct_dcl:	   str_head '{' struct_dcl_list '}' {
 			P1ND *p;
 
 			$$ = dclstruct($1);
+			tagseen = 1;
 			if (pragma_allpacked) {
 				p = bdty(CALL, bdty(NAME, "packed"),
 				    bcon(pragma_allpacked));
@@ -649,9 +668,14 @@ struct_dcl:	   str_head '{' struct_dcl_list '}' {
 		}
 		|  C_STRUCT attr_var C_NAME { 
 			$$ = rstruct($3,$1);
+			tagseen = 1;
 			uawarn($2, "struct_dcl");
 		}
- /*COMPAT_GCC*/	|  str_head '{' '}' { $$ = dclstruct($1); }
+ /*COMPAT_GCC*/	|  str_head '{' '}' {
+			c89warn("empty structures");
+			$$ = dclstruct($1);
+			tagseen = 1;
+		}
 		;
 
 attr_var:	   {	
@@ -807,7 +831,10 @@ init_list:	   designation initializer { dainit($<ctx>0, $1, $2); }
 			designation initializer { dainit($<ctx>0, $4, $5); }
 		;
 
-designation:	   designator_list '=' { desinit($<ctx>0, $1); $$ = NULL; }
+designation:	   designator_list '=' {
+			c89warn("designated initializers");
+			desinit($<ctx>0, $1); $$ = NULL;
+		}
 		|  GCC_DESIG { desinit($<ctx>0, bdty(NAME, $1)); $$ = NULL; }
 		|  '[' e C_ELLIPSIS e ']' '=' { $$ = biop(CM, $2, $4); }
 		|  { $$ = NULL; }
@@ -837,8 +864,8 @@ designator:	   '[' e ']' {
 		}
 		;
 
-optcomma	:	/* VOID */
-		|  ','
+optcomma	:	/* VOID */ { $$ = 0; }
+		|  ',' { $$ = 1; }
 		;
 
 ibrace:		   '{' {  ilbrace($<ctx>-1); }
@@ -997,6 +1024,10 @@ statement:	   e ';' { ecomp(eve($1)); symclear(blevel); }
 					*cftnod = *r;
 					p1tfree(r);
 				}
+				/* bfcode() made a place for a struct. */
+				if (ISSOU(cftnod->n_type))
+					p->n_right = buildtree(UMUL,
+					    p->n_right, NULL);
 				ecomp(buildtree(ASSIGN,
 				    p1tcopy(cftnod), p->n_right));
 			}
@@ -1112,6 +1143,7 @@ forprefix:	  C_FOR  '('  .e  ';' .e  ';' {
 				flostat |= FLOOP;
 		}
 		|  C_FOR '(' { ++blevel; } declaration .e ';' {
+			c89warn("declarations in for");
 			savebc();
 			contlab = getlab();
 			brklab = getlab();
@@ -1296,7 +1328,8 @@ gen_assoc:	  cast_type ':' e { TYMFIX($1); $$ = newgen($1, $3); }
 xa:		  { $<intval>$ = inattr; inattr = 0; }
 		;
 
-clbrace:	   '{'	{ P1ND *q = $<nodep>-1; TYMFIX(q); $$ = clbrace(q); }
+clbrace:	   '{'	{ P1ND *q = $<nodep>-1;
+			c89warn("compound literals"); TYMFIX(q); $$ = clbrace(q); }
 		;
 
 string:		   C_STRING { $$ = stradd(NULL, $1); }
@@ -1826,10 +1859,13 @@ funargs(P1ND *p)
 	}
 	if (p->n_type == VOID && p->n_sp->sname == NULL)
 		return p; /* sanitycheck later */
-	else if (p->n_sp->sname == NULL)
-		uerror("argument missing");
-	else
+	else {
+		if (p->n_sp->sname == NULL) {
+			uerror("argument has no name");
+			p->n_sp = lookup(addname("(no name)"), SNORMAL);
+		}
 		defid(p, PARAM);
+	}
 	return p;
 }
 
@@ -2217,6 +2253,32 @@ tyof(P1ND *p)
 #endif
 
 /*
+ * The value of an enumeration constant
+ */
+static int
+enumval(P1ND *p)
+{
+	CONSZ v = icons(eve(p));
+
+	if (v < MIN_INT || v > MAX_INT)
+		werror("enumeration constant is no int");
+	return (int)valcast(v, INT);
+}
+
+/*
+ * Complain about an assignment to a const object. Not in buildtree(), which
+ * makes assignments for initializations also.
+ */
+static P1ND *
+modified(P1ND *p)
+{
+	if ((cqual(p->n_type, p->n_qual) & CON) && !ISARY(p->n_type) &&
+	    !ISFTN(p->n_type))
+		uerror("assignment to a const object");
+	return p;
+}
+
+/*
  * Traverse an unhandled expression tree bottom-up and call buildtree()
  * or equivalent as needed.
  */
@@ -2310,8 +2372,10 @@ eve(P1ND *p)
 			r = cxconj(p1);
 		else
 			r = buildtree(COMPL, p1, NULL);
-		break;
+#else
+		r = buildtree(COMPL, eve(p1), NULL);
 #endif
+		break;
 	case UPLUS:
 		r = eve(p1);
 		if (r->n_op == FLD || r->n_type < INT)
@@ -2342,6 +2406,9 @@ eve(P1ND *p)
 		break;
 
 	case ADDROF:
+		if (p1->n_op == NAME &&
+		    (lookup((char *)p1->n_sp, 0)->sflags & SREGISTER))
+			uerror("address of a register variable");
 		r = eve(p1);
 		if (ISFTN(p->n_type)/* || ISARY(p->n_type) */){
 #ifdef notdef
@@ -2415,7 +2482,10 @@ eve(P1ND *p)
 		} else if (ISITY(p1->n_type) || ISITY(p2->n_type)) {
 			r = imop(p->n_op, p1, p2);
 		} else
-			r = buildtree(p->n_op, p1, p2);
+			if (p->n_op == ASSIGN || casgop(p->n_op) ||
+		    p->n_op == INCR || p->n_op == DECR)
+			modified(p1);
+		r = buildtree(p->n_op, p1, p2);
 		break;
 #endif
 	case C_GT:
@@ -2447,6 +2517,9 @@ eve(P1ND *p)
 		if ((r = gcc_eval_timode(p->n_op, p1, p2)) != NULL)
 			break;
 #endif
+		if (p->n_op == ASSIGN || casgop(p->n_op) ||
+		    p->n_op == INCR || p->n_op == DECR)
+			modified(p1);
 		r = buildtree(p->n_op, p1, p2);
 		break;
 
@@ -2482,6 +2555,9 @@ eve(P1ND *p)
 		}
 		/* FALLTHROUGH */
 #endif
+		if (p->n_op == ASSIGN || casgop(p->n_op) ||
+		    p->n_op == INCR || p->n_op == DECR)
+			modified(p1);
 		r = buildtree(p->n_op, p1, p2);
 		break;
 

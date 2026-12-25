@@ -275,6 +275,9 @@ kwinit(void)
 	int i, n = sizeof(keywords) / sizeof(keywords[0]);
 
 	for (i = 0; i < n; i++) {
+		if (cstd == SC89 && (strcmp(keywords[i].name, "inline") == 0 ||
+		    strcmp(keywords[i].name, "restrict") == 0))
+			continue;
 		s = lookup(addname(keywords[i].name), 0);
 		s->sclass = KEYWORD;
 		s->soffset = i;
@@ -356,6 +359,8 @@ floatcon(char *s)
 {
 	yylval.flt.t = ctype(endtyp(s));
 	strtosf(&yylval.flt.sf, s, yylval.flt.t);
+	if (soft_isinf(&yylval.flt.sf, yylval.flt.t))
+		werror("floating constant out of range");
 }
 
 void
@@ -374,6 +379,8 @@ cvtdig(int radix)
 	    (*ch >= 'A' && *ch <= 'F')) {
 		v *= radix;
 		n = *ch;
+		if (radix == 8 && (n == '8' || n == '9'))
+			uerror("digit %c in octal constant", n);
 		n = (n <= '9' ? n - '0' : (n > 'F' ? n - 'a' : n - 'A') + 10);
 		ch++;
 		v += n;
@@ -409,7 +416,8 @@ cvtdig(int radix)
 			if (ntype == LONGLONG)
 				break;
 			if (v > MAX_LONG)
-				ntype = LONGLONG;
+				ntype = ctype(LONGLONG) == LONG ? ULONG :
+				    LONGLONG;
 			else if (v > MAX_INT)
 				ntype = LONG;
 		} else {
@@ -438,6 +446,10 @@ cvtdig(int radix)
 			ntype = ULONG;
 		break;	
 	}	
+
+	if (ISUNSIGNED(ctype(ntype)) ? v > MAX_ULONG && ctype(LONGLONG) == LONG
+	    : 0)
+		werror("integer constant too large");
 
 	yylval.li.val = v;
 	yylval.li.t = ctype(ntype);
@@ -487,6 +499,13 @@ esccon(char **sptr)
 			val = (val << 4) + c;
 			wr++;
 		}
+		if (val > MAX_UNSIGNED)
+			werror("hexadecimal escape sequence out of range");
+		break;
+
+	case '\001':	/* from voct() */
+		for (val = 0, c = 0; c < 4; c++)
+			val = (val << 4) + (*wr++ - 'a');
 		break;
 
 	case '0': case '1': case '2': case '3':
@@ -526,22 +545,22 @@ charcon(void)
 
 	pp++;	/* skip ' */
 	while (*pp != '\'') {
-		val <<= SZCHAR; /* XXX big endian? */
+		val <<= 8;	/* also if a char is wider */
 		if (*pp == '\\')
 			val |= esccon(&pp);
 		else
-			val |= (*pp++ & ((1 << SZCHAR)-1));
+			val |= (unsigned char)*pp++;
 		i++;
 	}
 
 	if (i == 0)
 		uerror("empty character constant");
 	else if (i == 1 && xuchar == 0)
-		val = (signed char)val; /* XXX other sizes of char? */
-	else if (i > 1)
+		val = CHARCAST(val);
+	else if (i > SZINT/8)
 		werror("too many characters in character constant");
 
-	yylval.li.val = val;
+	yylval.li.val = valcast(val, INT);
 	yylval.li.t = INT;
 }
 

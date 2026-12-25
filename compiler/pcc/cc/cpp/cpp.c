@@ -133,7 +133,7 @@ int	flslvl;
 int	elflvl;
 int	elslvl;
 
-enum { STRAD, SC89, SGNU89, SC99, SGNU99, SC11, SGNU11, } cstd = SC99;
+int cstd = SC99;
 
 /*
  * Macro replacement list syntax:
@@ -657,7 +657,7 @@ line(void)
 
 	x = 0;
 	if (yylex() == NUMBER &&
-	    (yynode.nd_val >= 1 || yynode.nd_val <= 2147483647L)) {
+	    (yynode.nd_val >= 1 && yynode.nd_val <= 2147483647L)) {
 		ln = yynode.nd_val;
 		escln = 0;
 
@@ -669,7 +669,7 @@ line(void)
 			bufree(ob);
 
 			if ((x = yylex()) == NUMBER &&
-			    ((n = yynode.nd_val) >= 0 || n <= 9)) {
+			    ((n = yynode.nd_val) >= 0 && n <= 9)) {
 				if (n == 3)
 					ifiles->idx = SYSINC;
 				x = yylex();
@@ -970,6 +970,15 @@ findarg(register usch *s, register struct iobuf *ab, int *arg, int narg)
 	return -1;
 }
 
+/* The standard's own names are neither to be defined nor undefined. */
+void
+reserved(struct symtab *np)
+{
+	if (np == defloc || np == filloc || np == linloc ||
+	    np == datloc || np == timloc)
+		warning("%s cannot be redefined", np->namep);
+}
+
 /*
  * gcc extensions:
  * #define e(a...) f(s, a) ->  a works as __VA_ARGS__
@@ -996,6 +1005,8 @@ define(void)
 
 	dp = readid(c);
 	np = lookup(dp, ENTER);
+	if (np->macoff)
+		reserved(np);
 	if (np->macoff) {
 		redef = 1;
 	} else {
@@ -2590,6 +2601,15 @@ lookup(const usch *key, int enterf)
 		return NULL;
 	}
 
+	if (sp) {
+		if (sp->macoff == 0) {
+			sp->file = ifiles ? ifiles->orgfn :
+			    (const usch *)"<initial>";
+			sp->line = ifiles ? ifiles->lineno : 0;
+		}
+		return sp;
+	}
+
 	/* symbol not found, enter into symtab */
 	sp = getsymtab(key);
 	sp->next = symhsh[hsh];
@@ -2712,8 +2732,8 @@ ndef(char *name, int num)
 #endif
 #elif WCHAR_TYPE == UNSIGNED
 #define WCT "unsigned int"
-#define WCM 4294967295U
-#if WCHAR_SIZE != 4
+#define WCM 65535U
+#if WCHAR_SIZE != SZINT/SZCHAR
 #error WCHAR_TYPE vs. WCHAR_SIZE mismatch
 #endif
 #else

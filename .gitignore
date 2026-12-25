@@ -1,0 +1,8 @@
+build/
+*.o
+__pycache__/
+/compiler/hack-cpp
+/compiler/hack-ccom
+/emulator/hackemu
+/emulator/hackdbg
+/binutils/hack-*

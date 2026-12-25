@@ -241,19 +241,6 @@ buildtree(int o, P1ND *l, P1ND *r)
 		case MUL:
 		case DIV:
 		case MOD:
-			/*
-			 * Do type propagation for simple types here.
-			 * The constant value is correct anyway.
-			 * Maybe this op shortcut should be removed?
-			 */
-			if (l->n_sp == NULL && r->n_sp == NULL &&
-			    l->n_type < BTMASK && r->n_type < BTMASK) {
-				if (l->n_type > r->n_type)
-					r->n_type = l->n_type;
-				else
-					l->n_type = r->n_type;
-			}
-			/* FALLTHROUGH */
 		case ULT:
 		case UGT:
 		case ULE:
@@ -423,13 +410,6 @@ runtime:
 			uerror("lvalue required");
 			p1nfree(p);
 			return l;
-#ifdef notyet
-		} else {
-			if ((l->n_type > BTMASK && ISCON(l->n_qual)) ||
-			    (l->n_type <= BTMASK && ISCON(l->n_qual << TSHIFT)))
-				if (blevel > 0)
-					uerror("lvalue is declared const");
-#endif
 		}
 	}
 
@@ -907,6 +887,28 @@ strargs(register P1ND *p)
 }
 
 /*
+ * Complain about something that C89 does not have, if that was asked for.
+ */
+void
+c89warn(const char *what)
+{
+	extern enum cstd cstd;
+
+	if (cstd == SC89)
+		werror("C89 does not have %s", what);
+}
+
+/*
+ * The type of an unsigned char in an expression, where int cannot hold all
+ * its values
+ */
+static TWORD
+promoted(TWORD t)
+{
+	return t == UCHAR && MAX_UCHAR > MAX_INT ? UNSIGNED : t;
+}
+
+/*
  * apply the op o to the lval part of p; if binary, rhs is val
  */
 int
@@ -917,17 +919,17 @@ conval(P1ND *p, int o, P1ND *q)
 	CONSZ val;
 	U_CONSZ v1, v2;
 
-	val = glval(q);
-
 	/* make both sides same type */
 	if (tl < BTMASK && tr < BTMASK) {
-		td = tl > tr ? tl : tr;
+		tl = promoted(tl);
+		tr = promoted(tr);
+		td = tl > tr || o == LS || o == RS ? tl : tr;
 		if (td < INT)
 			td = INT;
 		u = ISUNSIGNED(td);
-		if (tl != td)
+		if (p->n_type != td)
 			p = makety(p, mkqtyp(td));
-		if (tr != td)
+		if (q->n_type != td && o != LS && o != RS)
 			q = makety(q, mkqtyp(td));
 	} else
 		u = ISUNSIGNED(tl) || ISUNSIGNED(tr);
@@ -940,6 +942,7 @@ conval(P1ND *p, int o, P1ND *q)
 	if (p->n_sp != NULL && o != PLUS && o != MINUS)
 		return(0);
 
+	val = glval(q);
 	v1 = glval(p);
 	v2 = glval(q);
 	if (v2 == 0 && (cdope(o) & DIVFLG))
@@ -1153,6 +1156,15 @@ chkpun(P1ND *p)
 			if (ISSOU(BTYPE(t1)) &&
 			    !suemeq(p->n_left->n_td->ss, p->n_right->n_td->ss))
 				werror("illegal structure pointer combination");
+			if ((p->n_op == ASSIGN || p->n_op == RETURN) &&
+			    ISPTR(t1) && !(p->n_right->n_op == ADDROF &&
+			    p->n_right->n_left->n_op == NAME &&
+			    p->n_right->n_left->n_sp != NULL &&
+			    (p->n_right->n_left->n_sp->sflags & SMASK) ==
+			    SSTRING) &&
+			    (cqual(DECREF(t2), DECQAL(p->n_right->n_qual)) &
+			    ~cqual(DECREF(t1), DECQAL(p->n_left->n_qual))))
+				werror("pointer conversion loses qualifiers");
 			return;
 		}
 		d1 = p->n_left->n_df;
@@ -1395,6 +1407,8 @@ convert(P1ND *p, int f)
 		s = p->n_left;
 	}
 	ty2 = ty = DECREF(s->n_type);
+	if (ty == VOID || ISFTN(ty))
+		c89warn("arithmetic on pointers to void and functions");
 	while (ISARY(ty))
 		ty = DECREF(ty);
 
@@ -1626,12 +1640,16 @@ tymatch(P1ND *p)
 		t = p->n_type = l->n_type;
 		p->n_ap = l->n_ap;
 	} else {
+		if (o != COLON || tl != tr) {
+			tl = promoted(tl);
+			tr = promoted(tr);
+		}
 		t = tl > tr ? tl : tr; /* MAX */
 		/* This depends on ctype() called early */
 		if (o != COLON && t < INT)
 			t = INT;
-		if (tl != t) p->n_left = makety(p->n_left, mkqtyp(t));
-		if (tr != t) p->n_right = makety(p->n_right, mkqtyp(t));
+		if (l->n_type != t) p->n_left = makety(p->n_left, mkqtyp(t));
+		if (r->n_type != t) p->n_right = makety(p->n_right, mkqtyp(t));
 		if (o == COLON && l->n_type == BOOL && r->n_type == BOOL)
 			t = p->n_type = BOOL;
 		else if (!clogop(o))
@@ -1990,6 +2008,8 @@ doszof(P1ND *p)
 	rv = bcon(1);
 	df = p->n_df;
 	ty = p->n_type;
+	if (ty == VOID || ISFTN(ty))
+		c89warn("sizeof of void and functions");
 	while (ISARY(ty)) {
 		if (df->ddim == NOOFFSET)
 			uerror("sizeof of incomplete type");
@@ -2907,7 +2927,13 @@ sptostr(struct symtab *sp)
 	int n = sp->soffset;
 	if (n < 0)
 		n = -n;
-	snprintf(cp, 32, LABFMT, n);
+	if (sp->sname != NULL && (sp->sflags & SMASK) != SSTRING) {
+		char *name = exname(sp->sname);	/* a static with its name */
+
+		cp = tmpalloc(strlen(name) + 16);
+		sprintf(cp, "%s.%d", name, n);
+	} else
+		snprintf(cp, 32, LABFMT, n);
 	return cp;
 }
 
@@ -2973,6 +2999,9 @@ p2tree(P1ND *p)
 					q->sflags |= SASG;
 			} else
 				np->n_name = getexname(q);
+			/* A pointer to a function is its address plus 1. */
+			if (p->n_op == ICON && ISFTN(q->stype))
+				setlval(np, glval(p) + 1);
 		} else
 			np->n_name = "";
 		break;

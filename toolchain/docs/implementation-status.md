@@ -39,7 +39,8 @@ None of these is a deviation from freestanding C89 that is known.
 - The compiler has not been run on an independent conformance suite.
 - There is no check for stack overflow: the stack can run into the heap, or the screen.
 - `hack_putc` at `-Os` takes more cycles than at `-O1`; `-Os` is for size alone.
-- `-std=c99` and GNU extensions are only as good as PCC's front end; they are not tested.
+- `-std=c99` and GNU extensions are only as good as PCC's front end; of them, only `inline`
+  is tested. It is a hint that is not followed, except with `always_inline`.
 
 Decisions, not gaps:
 
@@ -63,7 +64,8 @@ these steps:
 5. `where.c`: finds where each variable is, for the debugger. `debug.c` collects the
    variables and types, and describes the directives that carry them.
 6. `emit.c`: writes the instructions, addressing the stack relative to `SP`. There is no
-   frame pointer, as the depth of the stack is known everywhere.
+   frame pointer, as the depth of the stack is known everywhere. `check_depth()`
+   stops the compiler if a jump and its label disagree about it.
 
 `hostfloat.c` folds floating constants with the host's arithmetic.
 

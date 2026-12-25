@@ -371,6 +371,8 @@ main(int argc, char *argv[])
 
 #ifndef PASS2
 	(void) yyparse();
+	if (!nerrors)
+		inline_prtout();	/* referenced after the last function */
 	yyaccpt();
 
 	if (!nerrors) {

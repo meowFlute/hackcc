@@ -26,6 +26,8 @@
 
 
 #include "pass1.h"
+#include "pass2.h"
+#include "debug.h"
 
 #include <stdarg.h>
 
@@ -60,6 +62,8 @@ static struct istat {
 	struct ntds *nt;/* Array of arg temp type data */
 	int nargs;	/* number of args in array */
 	int retval;	/* number of return temporary, if any */
+	struct function *kept;	/* for the code generator, see debug.h */
+	char *file;
 	struct interpass shead;
 } *cifun;
 
@@ -253,6 +257,10 @@ inline_end(void)
 
 	if (sdebug)printip(&cifun->shead);
 	isinlining = 0;
+	cifun->kept = memset(permalloc(sizeof(struct function)), 0,
+	    sizeof(struct function));
+	exchange_function(cifun->kept);
+	cifun->file = xstrdup(ftitle);	/* the scanner frees it */
 
 	if (cstd == SGNU89 && svclass == SNULL)
 		sp->sclass = EXTERN;
@@ -304,6 +312,24 @@ inline_ref(struct symtab *sp)
 	}
 }
 
+/*
+ * Labels of a copied statement
+ */
+static void
+shift_labels(NODE *p, int off)
+{
+	if (p->n_op == GOTO)
+		slval(p->n_left, glval(p->n_left) + off);
+	else if (p->n_op == CBRANCH)
+		slval(p->n_right, glval(p->n_right) + off);
+	else if (p->n_op == SWITCH) {
+		for (p = p->n_right; p->n_op == CM; p = p->n_left)
+			regno(p->n_right) += off;
+		if (regno(p) > 0)	/* the default, if there is one */
+			regno(p) += off;
+	}
+}
+
 static void
 puto(struct istat *w)
 {
@@ -311,6 +337,12 @@ puto(struct istat *w)
 	struct interpass *ip, *nip;
 	extern int crslab;
 	int lbloff = 0;
+	int line = lineno;
+	char *file = ftitle;
+
+	cftnsp = w->sp;
+	ftitle = w->file;
+	exchange_function(w->kept);
 
 	/* Copy the saved function and print it out */
 	ipp = 0; /* XXX data flow analysis */
@@ -344,15 +376,8 @@ puto(struct istat *w)
 			nip = xmalloc(sizeof(struct interpass));
 			*nip = *ip;
 			if (nip->type == IP_NODE) {
-				NODE *p;
-
-				p = nip->ip_node = tcopy(nip->ip_node);
-				if (p->n_op == GOTO)
-					slval(p->n_left,
-					    glval(p->n_left) + lbloff);
-				else if (p->n_op == CBRANCH)
-					slval(p->n_right,
-					    glval(p->n_right) + lbloff);
+				nip->ip_node = tcopy(nip->ip_node);
+				shift_labels(nip->ip_node, lbloff);
 			} else if (nip->type == IP_DEFLAB)
 				nip->ip_lbl += lbloff;
 			pass2_compile(nip);
@@ -360,6 +385,10 @@ puto(struct istat *w)
 		}
 	}
 	w->flags |= WRITTEN;
+	exchange_function(w->kept);
+	ftitle = file;
+	lineno = line;
+	cftnsp = NULL;
 }
 
 /*
@@ -562,10 +591,7 @@ inlinetree(struct symtab *sp, P1ND *f, P1ND *ap)
 		switch (ip->type) {
 		case IP_NODE:
 			pp = tcopy(ip->ip_node);
-			if (pp->n_op == GOTO)
-				slval(pp->n_left, glval(pp->n_left) + lmin);
-			else if (pp->n_op == CBRANCH)
-				slval(pp->n_right, glval(pp->n_right) + lmin);
+			shift_labels(pp, lmin);
 			walkf(pp, rtmps, 0);
 #ifdef PCC_DEBUG
 #ifndef TWOPASS

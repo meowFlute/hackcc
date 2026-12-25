@@ -2130,6 +2130,34 @@ int main(void)
             "int main(void) { paddle[0] = 100; paddle[1] = 108; "
             "move(1, 3); move(0, -3); return sum; }\n", 23092)
 
+    def test_inline_functions(self):
+        # They are compiled when the parser is elsewhere already.
+        self.check_all_levels(
+            "static inline int up(int a); "
+            "static inline void fill(int *p) "
+            "{ int i; for (i = 0; i < 3; i++) p[i] = up(i); } "
+            "static inline long wide(long a, int b) "
+            "{ long c[3]; c[1] = a * b; return c[1] + b; } "
+            "inline int plain(int a) { return a - 1; } "
+            "static inline int up(int a) { return a + 1; } "
+            "static inline int unused(int a) { return a; } "
+            "static inline int twice(int a) { return a * 2; } "
+            "int v[3]; int (*pointer)(int); "
+            "int main(void) { fill(v); return v[2] * 100 + plain(3) * 10 + "
+            "(int)(wide(70000L, 3) >> 16) + pointer(2); } "
+            "int (*pointer)(int) = twice;\n", 327)
+
+    def test_switch_in_inline_functions(self):
+        for always in ("", "__attribute__((always_inline)) "):
+            self.check_all_levels(
+                "int other(int x) { return x ? x : 3; } "
+                "static inline " + always + "int f(int a) { int r = 0; "
+                "switch (a) { case 1: r = 5; break; case 2: r = 7; "
+                "case 3: r++; break; case 9: r = 20; break; default: r = a; } "
+                "return r; } int more(int a) { if (a) return a; return 2; } "
+                "int main(void) { return f(1) + f(2) * 10 + f(3) * 100 + "
+                "f(4) * 1000 + f(9); }\n", 4205)
+
     def test_arguments_of_main_are_zero(self):
         self.check_all_levels(
             "int v[400]; int main(int argc, char **argv) { int i; "

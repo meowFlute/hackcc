@@ -66,6 +66,8 @@ Things that have caused bugs:
 - `emit.c` counts the depth of the stack from top to bottom of a function. A pass that moves or
   removes code must leave pushes and pops balanced before a jump and in what it removes.
   "the stack is N or M deep at a label" means that one did not.
+- An `inline` function is kept as trees and compiled later. What the back end remembers of the
+  function being parsed goes through `exchange_function()`.
 - PCC's constant folding is replaced by `hostfloat.c`; PCC's own rounds wrongly for us.
 - Constants are 64 bits wide during folding: mask and sign-extend to the target's type.
 

@@ -16,9 +16,11 @@
  * union, F function.
  */
 #include "pass1.h"
+#include "pass2.h"
 #include "debug.h"
 #undef n_type
 #define n_type ptype
+#undef n_ap
 
 struct variable *variables;
 int nvariables;
@@ -176,6 +178,29 @@ stabs_func(struct symtab *sp)
 		free(variables[i].symbol);
 	}
 	nvariables = nfinished = 0;
+}
+
+/* Exchange what is known of the current function with *f. */
+void
+exchange_function(struct function *f)
+{
+	struct function old;
+
+	old.variables = variables;
+	old.nvariables = nvariables;
+	old.nfinished = nfinished;
+	old.maxvariables = maxvariables;
+	old.line = function_line;
+	old.last_param = hack_last_param;
+	memcpy(old.param_moved, hack_param_moved, MAX_MOVED);
+	variables = f->variables;
+	nvariables = f->nvariables;
+	nfinished = f->nfinished;
+	maxvariables = f->maxvariables;
+	function_line = f->line;
+	hack_last_param = f->last_param;
+	memcpy(hack_param_moved, f->param_moved, MAX_MOVED);
+	*f = old;
 }
 
 static struct variable *

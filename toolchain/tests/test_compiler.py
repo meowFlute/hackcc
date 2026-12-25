@@ -2002,6 +2002,19 @@ class CompilerTests(unittest.TestCase):
             "if ((double)(0.1F * 3.0F) != (double)c) return 2; "
             "return 0; }\n", 0)
 
+    def test_operand_at_a_computed_floating_index(self):
+        # The address of an operand needs the floating accumulators.
+        for kind in ("float", "double"):
+            self.check_all_levels(
+                f"{kind} v[4] = {{1, 2, 4, 8}}, *p[4] = {{v, v+1, v+2, v+3}}, "
+                "i = 2.0; long n = 9; int main(void) { "
+                "if (n - *p[(int)i & 3] != 5) return 1; "
+                "if (*p[(int)(i + 1)] - *p[(int)i & 3] != 4) return 2; "
+                "if (n < v[(int)(i * i) & 3]) return 3; "
+                "if (*p[(int)i] / v[(int)(i - 1)] != 2) return 4; "
+                "v[(int)i] += v[(int)(i + 1)]; if (v[2] != 12) return 5; "
+                "*p[(int)i] = v[(int)i - 1]; return (int)v[2] - 2; }\n", 0)
+
     def test_floating_type_sizes(self):
         self.check_all_levels(
             "int main(void) { return sizeof(float) * 100 + "

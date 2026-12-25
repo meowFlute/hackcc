@@ -1501,11 +1501,21 @@ location(NODE *p)
 	return q;
 }
 
+/* Does computing p need the accumulators? */
+static int
+has_float(NODE *p)
+{
+	return ISFLT(p->n_type) ||
+	    (optype(p->n_op) != LTYPE && has_float(p->n_left)) ||
+	    (optype(p->n_op) == BITYPE && has_float(p->n_right));
+}
+
+/* Can p be loaded while the first accumulator is in use? */
 static int
 is_leaf(NODE *p)
 {
 	return p->n_op == NAME || p->n_op == TEMP || p->n_op == UMUL &&
-	    !has_call(p) && pure(p, 0);
+	    !has_call(p) && pure(p, 0) && !has_float(p->n_left);
 }
 
 /* Load what is in memory into accumulator b, as a double. */

@@ -51,6 +51,10 @@ def main():
             if result.returncode:
                 failed += 1
                 sys.stdout.write(result.stderr)
+                if "GITHUB_ACTIONS" in os.environ:      # on the page of the run
+                    print(f"::error title={tests[0].replace(':', ' ')}::" +
+                          result.stderr[-1500:].replace("%", "%25")
+                          .replace("\r", "").replace("\n", "%0A"))
     print(f"{len(order)} groups of tests, {failed} failed")
     return failed != 0
 

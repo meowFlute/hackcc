@@ -105,19 +105,20 @@ void debug_function(void), debug_start(void);
 void debug_at(struct ins *), debug_after(struct ins *);
 void emit_function(struct interpass_prolog *);
 
-/* Liveness of cells and, as cell 1, of D. */
+/* Liveness of cells and, as cell 1, of D. Not unsigned long: Windows has 32 bits there. */
+typedef unsigned long long setword;	/* 64 members of a set */
 struct block {
 	struct ins *first, *last;
 	int *succ, nsucc;
-	unsigned long *in, *out, *use, *def;
+	setword *in, *out, *use, *def;
 };
 extern struct block *blocks;
 extern int nblocks, set_words;
 void liveness(void);
-void step_back(struct ins *, unsigned long *live);
+void step_back(struct ins *, setword *live);
 #define D_CELL		1
 #define HAS(s, i)	((s)[(i) / 64] >> (i) % 64 & 1)
-#define SET(s, i)	((s)[(i) / 64] |= 1ul << (i) % 64)
-#define CLR(s, i)	((s)[(i) / 64] &= ~(1ul << (i) % 64))
+#define SET(s, i)	((s)[(i) / 64] |= (setword)1 << (i) % 64)
+#define CLR(s, i)	((s)[(i) / 64] &= ~((setword)1 << (i) % 64))
 
 #endif

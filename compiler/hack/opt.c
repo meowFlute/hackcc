@@ -619,14 +619,14 @@ rotate(void)
 /* Liveness */
 
 static void
-use_cell(unsigned long *live, struct ins *i)
+use_cell(setword *live, struct ins *i)
 {
 	if (i->at && i->at->kind == O_CELL)
 		SET(live, i->at->val);
 }
 
 void
-step_back(struct ins *i, unsigned long *live)
+step_back(struct ins *i, setword *live)
 {
 	switch (i->kind) {
 	case I_C:
@@ -640,11 +640,11 @@ step_back(struct ins *i, unsigned long *live)
 			use_cell(live, i);
 		break;
 	case I_CALL:
-		live[0] &= ~(unsigned long)(CALL_CLOBBERS | 1 << D_CELL);
+		live[0] &= ~(setword)(CALL_CLOBBERS | 1 << D_CELL);
 		live[0] |= i->uses;
 		break;
 	case I_HELP:
-		live[0] &= ~(unsigned long)(HELPER_CLOBBERS | 1 << D_CELL);
+		live[0] &= ~(setword)(HELPER_CLOBBERS | 1 << D_CELL);
 		live[0] |= i->uses;
 		break;
 	case I_PUSH:
@@ -665,7 +665,7 @@ liveness(void)
 {
 	struct ins *i;
 	int n, k, w, again, *block_of;
-	unsigned long *live, x;
+	setword *live, x;
 	struct block *b;
 
 	find_operands();
@@ -697,8 +697,8 @@ liveness(void)
 	}
 	for (k = 0; k < nblocks; k++) {
 		b = &blocks[k];
-		b->in = zalloc(set_words * sizeof(long));
-		b->out = zalloc(set_words * sizeof(long));
+		b->in = zalloc(set_words * sizeof(setword));
+		b->out = zalloc(set_words * sizeof(setword));
 		i = b->last;
 		if (i->kind == I_TABLE) {
 			b->succ = zalloc(i->n * sizeof(int));
@@ -713,7 +713,7 @@ liveness(void)
 		    k + 1 < nblocks)
 			b->succ[b->nsucc++] = k + 1;
 	}
-	live = zalloc(set_words * sizeof(long));
+	live = zalloc(set_words * sizeof(setword));
 	do {
 		again = 0;
 		for (k = nblocks - 1; k >= 0; k--) {
@@ -721,14 +721,14 @@ liveness(void)
 			for (n = 0; n < b->nsucc; n++)
 				for (w = 0; w < set_words; w++)
 					b->out[w] |= blocks[b->succ[n]].in[w];
-			memcpy(live, b->out, set_words * sizeof(long));
+			memcpy(live, b->out, set_words * sizeof(setword));
 			for (i = b->last; ; i = i->prev) {
 				step_back(i, live);
 				if (i == b->first)
 					break;
 			}
-			if (memcmp(live, b->in, set_words * sizeof(long))) {
-				memcpy(b->in, live, set_words * sizeof(long));
+			if (memcmp(live, b->in, set_words * sizeof(setword))) {
+				memcpy(b->in, live, set_words * sizeof(setword));
 				again = 1;
 			}
 		}
@@ -739,14 +739,14 @@ liveness(void)
 static int
 dead(void)
 {
-	unsigned long *live;
+	setword *live;
 	struct ins *i, *prev;
 	int k, a_live, done = 0, drop, first;
 
 	liveness();
-	live = zalloc(set_words * sizeof(long));
+	live = zalloc(set_words * sizeof(setword));
 	for (k = 0; k < nblocks; k++) {
-		memcpy(live, blocks[k].out, set_words * sizeof(long));
+		memcpy(live, blocks[k].out, set_words * sizeof(setword));
 		a_live = 0;
 		for (i = blocks[k].last, first = 0; !first; i = prev) {
 			prev = i->prev;

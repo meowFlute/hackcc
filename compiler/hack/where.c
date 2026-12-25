@@ -203,12 +203,12 @@ join_variable(int v, int a, int b)
 static void
 find_needed(void)
 {
-	unsigned long *live = zalloc(set_words * sizeof(long));
+	setword *live = zalloc(set_words * sizeof(setword));
 	struct ins *i;
 	int k;
 
 	for (k = 0; k < nblocks; k++) {
-		memcpy(live, blocks[k].out, set_words * sizeof(long));
+		memcpy(live, blocks[k].out, set_words * sizeof(setword));
 		for (i = blocks[k].last; ; i = i->prev) {
 			if (i->kind == I_VAL && i->what == V_STORED)
 				i->live_d = HAS(live, i->op.val) != 0;

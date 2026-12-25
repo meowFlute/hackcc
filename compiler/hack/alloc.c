@@ -6,7 +6,7 @@
 int saved_regs[16];
 int *places;
 
-static unsigned long **edge;	/* which cells may not share a register */
+static setword **edge;	/* which cells may not share a register */
 static int *weight, *same_as, *home, *reg;
 static char *crosses;		/* lives across a call */
 
@@ -102,12 +102,12 @@ find_copies(void)
 static void
 interference(void)
 {
-	unsigned long *live = zalloc(set_words * sizeof(long)), x, clobbers;
+	setword *live = zalloc(set_words * sizeof(setword)), x, clobbers;
 	struct ins *i;
 	int k, w, c, d;
 
 	for (k = 0; k < nblocks; k++) {
-		memcpy(live, blocks[k].out, set_words * sizeof(long));
+		memcpy(live, blocks[k].out, set_words * sizeof(setword));
 		for (i = blocks[k].last; ; i = i->prev) {
 			d = -1;
 			clobbers = 0;
@@ -124,7 +124,7 @@ interference(void)
 				clobbers = HELPER_CLOBBERS;
 			for (w = 0; w < set_words; w++)
 				for (x = live[w]; x; x &= x - 1) {
-					c = w * 64 + __builtin_ctzl(x);
+					c = w * 64 + __builtin_ctzll(x);
 					if (c == D_CELL)
 						continue;
 					if (d >= 0 && c != i->copy)
@@ -217,7 +217,7 @@ allocate(void)
 	places = zalloc(ncells * sizeof *places);
 	list = zalloc(ncells * sizeof *list);
 	for (c = 0; c < ncells; c++) {
-		edge[c] = zalloc(set_words * sizeof(long));
+		edge[c] = zalloc(set_words * sizeof(setword));
 		same_as[c] = c;
 		home[c] = HOME_NONE;
 		reg[c] = c < 16 ? c : -1;

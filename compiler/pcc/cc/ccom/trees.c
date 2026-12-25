@@ -859,6 +859,7 @@ concast(P1ND *p, TWORD t)
 			p->n_op = FCON;
 			p->n_scon = sfallo();
 			FLOAT_INT2FP(p->n_scon, val, p->n_type);
+			FLOAT_FP2FP(p->n_scon, t);
 		}
 	} else { /* p->n_op == FCON */
 		if (t == BOOL) {

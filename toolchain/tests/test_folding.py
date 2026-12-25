@@ -12,6 +12,9 @@ COUNT = 400
 
 
 def constant(r, kind):
+    if r.random() < .15:
+        name = 'float' if kind == 'f' else 'double'
+        return f"({name}){r.randint(1, 2**31 - 1) >> r.randint(0, 30)}"
     text = r.choice(["0.0", "1.0", "0.5", "3.0", "65536.0", "0.1"])
     choice = r.random()
     if choice > .15:
@@ -24,7 +27,7 @@ def constant(r, kind):
 def expression(r):
     kind = r.choice("fd")
     a, b = constant(r, kind), constant(r, r.choice([kind] * 4 + ["f", "d"]))
-    if float(b.rstrip("F")) == 0:
+    if b.lstrip("-").startswith("0.0") or b.endswith(")0"):
         b = "2.0"
     operator = r.choice(["+", "-", "*", "/"] * 3 + ["<", "==", ">=", "!="])
     text = f"({a}){operator}({b})"

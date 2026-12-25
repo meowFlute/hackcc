@@ -2015,6 +2015,12 @@ class CompilerTests(unittest.TestCase):
                 "v[(int)i] += v[(int)(i + 1)]; if (v[2] != 12) return 5; "
                 "*p[(int)i] = v[(int)i - 1]; return (int)v[2] - 2; }\n", 0)
 
+    def test_known_long_shifted_by_one(self):
+        self.check_all_levels(
+            "long f(long a) { int v = 15; "
+            "return ((unsigned long)v << 1) ^ a; } "
+            "int main(void) { return f(-3) == -29L ? 0 : 1; }\n", 0)
+
     def test_floating_type_sizes(self):
         self.check_all_levels(
             "int main(void) { return sizeof(float) * 100 + "

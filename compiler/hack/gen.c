@@ -1404,15 +1404,13 @@ split(NODE *p, NODE **lo, NODE **hi)
 				settle(&bl, &bh);
 				new_pair(lo, hi);
 				gen(bh, TO_D);
-				operand(bh);
-				op(TO_D, C_DADDA + C_MEM);
+				op(TO_D, C_DADDA + operand(bh));
 				store((*hi)->n_rval);
 				gen(bl, TO_D);
 				jump(JGE, n = new_label());
 				add_to(*hi, 1);
 				label(n);
-				operand(bl);
-				op(TO_D, C_DADDA + C_MEM);
+				op(TO_D, C_DADDA + operand(bl));
 				store((*lo)->n_rval);
 				return;
 			}

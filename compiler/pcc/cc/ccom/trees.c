@@ -304,6 +304,10 @@ buildtree(int o, P1ND *l, P1ND *r)
 				FLOAT_DIV(l, r);
 				break;
 			}
+			/* the value has the precision of its type */
+			if (l->n_type < r->n_type)
+				l->n_type = r->n_type;
+			FLOAT_FP2FP(l->n_scon, l->n_type);
 			p1nfree(r);
 			return(l);
 		case EQ:

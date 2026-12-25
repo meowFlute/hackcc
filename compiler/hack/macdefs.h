@@ -83,6 +83,7 @@ typedef long long OFFSZ;
 #define szty(t)	1		/* numbers a temporary takes */
 #define NO_COMPLEX
 
+#define HOST_FLOAT		/* hostfloat.c */
 #define USE_IEEEFP_32
 #define USE_IEEEFP_64
 #define FLT_FP		IEEEFP_32

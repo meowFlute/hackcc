@@ -1,6 +1,6 @@
 # The Hack C compiler made from PCC: hack-cpp (preprocessor) and hack-ccom.
 CC = gcc
-CFLAGS = -O2 -g -std=gnu99 -Wall -Wno-unused -Wno-parentheses
+CFLAGS = -O2 -g -std=gnu99 -ffp-contract=off -Wall -Wno-unused -Wno-parentheses
 O = build
 CCOM = pcc/cc/ccom
 CPP = pcc/cc/cpp
@@ -8,7 +8,7 @@ INC = -DGCC_COMPAT -D_GNU_SOURCE -D_ISOC99_SOURCE -Ihack -I$(CCOM) -I$(CPP) -Ipc
 
 FRONT = builtins compat complex gcc_compat init inline main optim params \
 	pftn symtabs trees common unicode softfloat cgram scan
-BACK = target gen opt alloc emit
+BACK = hostfloat target gen opt alloc emit
 vpath %.c $(CCOM) $(CPP) pcc/mip pcc/common hack $(O)
 
 all: hack-cpp hack-ccom

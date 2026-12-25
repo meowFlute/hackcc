@@ -96,7 +96,9 @@ forward_values(void)
 		case I_LOC:
 			continue;
 		case I_A:
-			if (a && same_op(a, &i->op)) {
+			/* not that of a jump: target() looks for it */
+			if (a && same_op(a, &i->op) &&
+			    i->op.kind != O_LABEL) {
 				i = del(i);
 				done = 1;
 			} else

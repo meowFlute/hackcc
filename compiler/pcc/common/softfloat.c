@@ -714,6 +714,7 @@ mcopy(MINT *b, MINT *a)
  * Conversions.
  */
 
+#ifndef HOST_FLOAT	/* else see hostfloat.c */
 /*
  * Convert from integer type f to floating-point type t.
  * Rounds correctly to the target type.
@@ -1089,6 +1090,8 @@ soft_div(SFP x1p, SFP x2p, TWORD t)
 	*x1p = rv;
 }
 
+#endif	/* HOST_FLOAT */
+
 /*
  * Classifications and comparisons.
  */
@@ -1117,6 +1120,7 @@ soft_isz(SFP sfp)
 	return r;
 }
 
+#ifndef HOST_FLOAT
 #define	SFLEFTLESS	1	
 #define	SFLEFTEQ	2	
 #define	SFLEFTGTR	3
@@ -1206,6 +1210,8 @@ soft_cmp(SFP v1p, SFP v2p, int v)
 
 	return yrv;
 }
+
+#endif	/* HOST_FLOAT */
 
 static void
 mshr(MINT *a, int nbits, int sticky)
@@ -1465,6 +1471,7 @@ str2num(char *str, int *exp, MINT *m, struct FPI *fpi)
 	return SOFT_NORMAL;
 }
 
+#ifndef HOST_FLOAT
 /*
  * Conversions from decimal and hexadecimal strings.
  * Rounds correctly to the target type (subject to FLT_EVAL_METHOD.)
@@ -1497,6 +1504,8 @@ strtosf(SFP sfp, char *str, TWORD tw)
 #endif
 }
 
+#endif	/* HOST_FLOAT */
+
 /*
  * return INF/NAN.
  */
@@ -1521,6 +1530,7 @@ soft_nan(SFP sfp, char *c)
 	LDBLPTR->make(sfp, SOFT_NAN, 0, 0, &a);
 }
 
+#ifndef HOST_FLOAT
 /*
  * Convert internally stored floating point to fp type in TWORD.
  * Save as a static array of uint32_t.
@@ -1573,6 +1583,7 @@ soft_toush(SFP sfp, TWORD t, int *nbits)
 	*nbits = fpis[MKSF(t)]->storage;
 	return sf.fp;
 }
+#endif	/* HOST_FLOAT */
 
 #ifdef DEBUGFP
 void

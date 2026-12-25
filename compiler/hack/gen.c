@@ -1030,6 +1030,19 @@ contains(NODE *p, NODE *c)
 	    (optype(p->n_op) == BITYPE && contains(p->n_right, c));
 }
 
+/* Can computing p, a word, need a helper, which changes RAM[2..4] and RAM[9]? */
+static int
+helped(NODE *p)
+{
+	int o = p->n_op;
+
+	return o == LS || o == RS || o == MUL || o == DIV || o == MOD ||
+	    o == STASG || o == XASM || (dope[o] & CALLFLG) ||
+	    ((o == SCONV || o == PCONV) && !ISWORD(p->n_left->n_type)) ||
+	    (optype(o) != LTYPE && helped(p->n_left)) ||
+	    (optype(o) == BITYPE && helped(p->n_right));
+}
+
 /* Call a helper on two longs, for a result in RAM[2:3] or RAM[4]:RAM[9] */
 static void
 long_helper(char *name, NODE *l, NODE *r, int second)
@@ -1040,6 +1053,11 @@ long_helper(char *name, NODE *l, NODE *r, int second)
 	if (has_call(l) || !pure(l, 0))
 		settle(&bl, &bh);
 	split(l, &al, &ah);
+	/* before the first argument is in its place */
+	if (helped(bl) || helped(bh))
+		settle(&bl, &bh);
+	if (helped(ah))
+		settle(&al, &ah);
 	assign(cell(2), al, 0);
 	assign(cell(3), ah, 0);
 	assign(cell(4), bl, 0);

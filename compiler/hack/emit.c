@@ -210,7 +210,15 @@ print(struct ins *i)
 			out("@%s\n", i->op.sym);
 		break;
 	case O_LABEL:
-		out("@.L%d\n", i->op.val);
+		/* A may have it from the jump before. */
+		j = i;
+		do
+			j = j->prev;
+		while (j->kind == I_LOC);
+		if (!(j->kind == I_C && j->jump && j->jump != JMP &&
+		    !(j->dest & TO_A) && same_op(&j->prev->op, &i->op) &&
+		    j->prev->kind == I_A))
+			out("@.L%d\n", i->op.val);
 		break;
 	case O_CELL:
 		if (i->op.val == 0)

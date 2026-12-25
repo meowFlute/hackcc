@@ -495,6 +495,33 @@ def write_map(path, src_path, rows, labels, variables):
         f.write('\n'.join(out) + '\n')
 
 
+PORTABLE_HEADER = '// Made by hack-cc'
+
+
+def portable(rows, labels):
+    """The program in the assembly language of the book, without our extensions.
+
+    Labels stay; variables become addresses, as other assemblers would place
+    them in the order of their use, and could not reserve room for arrays.
+    """
+    out = [PORTABLE_HEADER + '; changes will be lost']
+    for row in rows:
+        if row[0] == 'label':
+            out.append('(%s)' % row[1])
+        elif row[0] == 'loc' and row[1]:
+            out.append('// %s:%d' % (os.path.basename(row[2]), row[1]))
+        elif row[0] == 'instr':
+            word, code = row[2:4]
+            if not code.startswith('@'):
+                out.append(decode(word)[1])
+            elif code[1:] in labels or code[1:] in PREDEF:
+                out.append(code)
+            else:
+                name = '' if code[1:].isdigit() else '    // ' + code[1:]
+                out.append('@%d%s' % (word, name))
+    return out
+
+
 def cmd_asm(args):
     if args.format == 'bin' and args.listing:
         print('error: --listing cannot be combined with -Fbin', file=sys.stderr)
@@ -517,6 +544,9 @@ def cmd_asm(args):
                   file=sys.stderr)
             return 1
         write_map(map_path, args.input, rows, labels, variables)
+
+    if args.portable:
+        _write(portable(rows, labels), args.portable)
 
     if args.symbols:
         for k, v in sorted(symbols.items(), key=lambda kv: (kv[1], kv[0])):
@@ -597,6 +627,9 @@ def main(argv=None):
                         'variables) to <output>.map for hackemu')
     a.add_argument('--map', metavar='FILE',
                    help='write the debug map to FILE (implies --debug)')
+    a.add_argument('--portable', metavar='FILE',
+                   help="also write the program to FILE in the book's assembly "
+                        "language, without directives, for other assemblers")
     a.set_defaults(func=cmd_asm)
 
     d = sub.add_parser('dis', help='disassemble ASCII (.hack) or raw binary')

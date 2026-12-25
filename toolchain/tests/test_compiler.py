@@ -2062,6 +2062,57 @@ int main(void)
             self.assertIn("'f' is defined in both b.o and b.c",
                           run("a.o", "b.o", "b.c", "-o", "p.hack").stderr)
 
+    def test_all_output_formats(self):
+        """Without a suffix every format; .asm is what the web IDE accepts."""
+        driver = str(ROOT / "scripts" / "hack-cc")
+        suffixes = {".hack", ".hack.map", ".asm", ".elf", ".hex", ".bin", ".mem"}
+        dest = "(A|M|D|AM|AD|MD|AMD)="
+        comp = ("0|1|-1|D|[!-]?[AM]|[!-]D|[DAM][+-]1|D[-+&|][AM]|[AM]-D")
+        syntax = re.compile(
+            r"(@\d+|@[A-Za-z_.$:][\w.$:]*|\([A-Za-z_.$:][\w.$:]*\)"
+            rf"|({dest})?({comp})(;J(GT|EQ|GE|LT|NE|LE|MP))?)?")
+        with tempfile.TemporaryDirectory() as work:
+            def run(*arguments):
+                return subprocess.run([driver, *arguments], cwd=work,
+                                      capture_output=True, text=True)
+            source = Path(work, "p.c")
+            source.write_text(
+                "int a[5] = {1, 2, 3}; static long s; double d = 1.5;\n"
+                "int main(void) { int i; for (i = 0; i < 5; i++)\n"
+                "s += a[i] * i; d *= s; a[4] = d; return a[4]; }\n")
+            for level in ("-O0", "-O1", "-Os"):
+                result = run(level, "p.c")
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                self.assertEqual({p.name for p in Path(work).iterdir()},
+                                 {"p" + s for s in suffixes} | {"p.c"})
+                lines = [line.split("//")[0].strip() for line in
+                         Path(work, "p.asm").read_text().splitlines()]
+                for line in lines:
+                    self.assertTrue(syntax.fullmatch(line), line)
+                labels = {x[1:-1] for x in lines if x.startswith("(")}
+                for line in lines:
+                    if line.startswith("@") and not line[1:].isdigit():
+                        self.assertIn(line[1:], labels | {"SP", "LCL"})
+                again = subprocess.run(
+                    [str(ROOT / "scripts" / "hackasm.py"), "asm", "p.asm"],
+                    cwd=work, capture_output=True, text=True, check=True)
+                self.assertEqual(again.stdout, Path(work, "p.hack").read_text())
+                for name in ("p.hack", "p.elf", "p.hex", "p.bin"):
+                    result = subprocess.run(
+                        [str(EMULATOR), "-d", "R13", str(Path(work, name))],
+                        capture_output=True, text=True)
+                    self.assertRegex(result.stdout, r"= +12\b")
+            self.assertEqual(run("p.c", "-o", "q").returncode, 0)
+            self.assertEqual({p.name[1:] for p in Path(work).glob("q*")}, suffixes)
+            self.assertEqual(run("p.c", "-o", "r.asm").returncode, 0)
+            self.assertEqual([p.name for p in Path(work).glob("r*")], ["r.asm"])
+            self.assertEqual(run("p.c", "-o", "t.out").returncode, 0)
+            self.assertEqual({p.name for p in Path(work).glob("t*")},
+                             {"t.out", "t.out.map"})
+            Path(work, "p.asm").write_text("@1\n")
+            self.assertIn("not made by hack-cc", run("p.c").stderr)
+            self.assertEqual(Path(work, "p.asm").read_text(), "@1\n")
+
     def test_arguments_of_main_are_zero(self):
         self.check_all_levels(
             "int v[400]; int main(int argc, char **argv) { int i; "

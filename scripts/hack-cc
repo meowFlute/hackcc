@@ -23,6 +23,11 @@ RUNTIME_DIR = ROOT / "toolchain" / "runtime"
 OBJCOPY = ROOT / "binutils" / "hack-objcopy"
 ASM_HELPERS = RUNTIME_DIR / "hack_rt.s"
 
+# What a program can be written as. .asm is for other tools, such as the
+# nand2tetris web IDE; it has nothing that is not in the book.
+FORMATS = (".hack", ".asm", ".elf", ".hex", ".bin", ".mem")
+ASM_HEADER = b"// Made by hack-cc"      # PORTABLE_HEADER in hackasm.py
+
 MIN_STACK_WORDS = 256
 GENERAL_RAM_END = 16384
 
@@ -900,18 +905,23 @@ def check_linked_symbols(assembly, variables):
             )
 
 
-def assemble(assembly, output):
+def assemble(assembly, output, portable=None):
     subprocess.run([sys.executable, str(ASSEMBLER), "asm", "-", "-o",
-                    str(output), "-g"],
+                    str(output), "-g",
+                    *(["--portable", str(portable)] if portable else [])],
                    input=assembly, check=True, text=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sources", nargs="+", help="C source files, and objects made with -c")
-    parser.add_argument("-o", "--output", help="output file; its suffix selects the format:"
-                             " .elf with symbols and DWARF, .hex, .bin, .mem,"
-                             " or else ROM text plus OUTPUT.map")
+    parser.add_argument("-o", "--output", help="one output file, in the format its suffix"
+                             " tells: .hack (plus .hack.map), .asm, .elf,"
+                             " .hex, .bin or .mem, others like .hack; or a"
+                             " name without a suffix, to which all of them"
+                             " are added"
+                             " (default: the name of the first source, in the"
+                             " current directory)")
     parser.add_argument("-I", "--include", action="append", default=[],
                         help="add an include search directory")
     parser.add_argument("-D", "--define", action="append", default=[],
@@ -929,7 +939,8 @@ def main():
     parser.add_argument("-w", "--no-warnings", action="store_true",
                         help="do not print warnings")
     parser.add_argument("-S", "--save-asm", metavar="FILE",
-                        help="also write the linked assembly")
+                        help="also write the linked assembly with the"
+                             " linker's directives; for other tools use .asm")
     args = parser.parse_args()
     if args.optimize not in OPT_LEVELS:
         parser.error(f"unknown optimization level {args.optimize}")
@@ -953,9 +964,16 @@ def main():
                 source, include_dirs, args.define, optimize, args.std,
                 not args.no_warnings))
         return 0
-    if not args.output:
-        parser.error("-o is required")
-    output = Path(args.output).resolve()
+    output = Path(args.output or Path(args.sources[0]).stem).resolve()
+    if args.output and output.suffix:
+        outputs = [output]
+    else:
+        outputs = [output.with_name(output.name + suffix) for suffix in FORMATS]
+        # prog.asm may be somebody's own program
+        old = outputs[FORMATS.index(".asm")]
+        if old.is_file() and not old.read_bytes().startswith(ASM_HEADER):
+            raise ValueError(f"{old} was not made by hack-cc; not replacing it."
+                             " Use -o with another name")
     for source_arg in args.sources:
         source = Path(source_arg).resolve()
         if source.suffix.lower() in (".o", ".hackobj", ".obj"):
@@ -1064,15 +1082,17 @@ def main():
     check_linked_symbols(linked_assembly, all_vars)
     if args.save_asm:
         Path(args.save_asm).write_text(linked_assembly)
-    if output.suffix not in (".elf", ".hex", ".bin", ".mem"):
-        assemble(linked_assembly, output)
-        return 0
-    if not OBJCOPY.is_file():
+    files = {path.suffix if path.suffix in FORMATS else ".hack": path
+             for path in outputs}
+    converted = [path for suffix, path in files.items()
+                 if suffix not in (".hack", ".asm")]
+    if converted and not OBJCOPY.is_file():
         raise ValueError(f"{OBJCOPY} is missing; run make -C {OBJCOPY.parent}")
     with tempfile.TemporaryDirectory() as scratch:
-        rom = Path(scratch) / "a.hack"
-        assemble(linked_assembly, rom)
-        subprocess.run([str(OBJCOPY), str(rom), str(output)], check=True)
+        rom = files.get(".hack", Path(scratch) / "a.hack")
+        assemble(linked_assembly, rom, files.get(".asm"))
+        for path in converted:
+            subprocess.run([str(OBJCOPY), str(rom), str(path)], check=True)
     return 0
 
 

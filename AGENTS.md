@@ -27,7 +27,8 @@ hackemu in `../hackemu`, or the directory with `hack.c` in `HACK_EMULATOR`.
 make                                    # gcc, make, bison, flex, python3
 make test                               # everything, about a minute; tests in parallel
 scripts/run-tests [-j N] PATTERN        # tests whose name contains PATTERN
-scripts/hack-cc -O1 prog.c -o prog.elf  # or .hex .bin .mem .hack; -S FILE: linked assembly
+scripts/hack-cc prog.c                  # all formats: prog.hack .hack.map .asm .elf .hex .bin .mem
+scripts/hack-cc -O1 prog.c -o prog.elf  # only that one; -S FILE: linked assembly with directives
 scripts/hack-cc -c a.c b.c              # a.o b.o (assembly text), to link later
 ../hackemu/emulator/hackemu -d R13 prog.elf     # main's result; -d SYMBOL, -t trace
 compiler/hack-ccom -std=gnu89 -g -mO1 -xtemps - < preprocessed.c     # one file's assembly
@@ -60,6 +61,8 @@ Things that have caused bugs:
   or removes instructions must keep that right, or the debugger shows wrong frames.
 - In PCC's first pass, `n_sp`, `n_rval` and `n_right` share storage. Qualifiers of a pointed-to
   basic type are in the low bits of `n_qual` (`CON >> TSHIFT`), see `addqual()`.
+- `.asm` output (`portable()` in `hackasm.py`) is for the nand2tetris web IDE, which accepts
+  only the book's syntax: `D+A` but not `A+D`, `MD` and `AMD` in this order, no `@x+1`.
 - PCC's constant folding is replaced by `hostfloat.c`; PCC's own rounds wrongly for us.
 - Constants are 64 bits wide during folding: mask and sign-extend to the target's type.
 

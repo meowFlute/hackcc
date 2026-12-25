@@ -170,7 +170,7 @@ static void contents(const Program *p)
 int main(int argc, char **argv)
 {
     const char *only = NULL;
-    tool = tool_name(argv[0]);
+    tool = hackmap_file_name(argv[0]);
     bool d = false, text = false, lines = false, f = false, h = false, t = false, s = false;
     Format format = FMT_AUTO;
     int c;

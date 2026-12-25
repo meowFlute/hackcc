@@ -460,9 +460,10 @@ def write_map(path, src_path, rows, labels, variables):
             return '<stdin>'
         name = os.path.abspath(name)
         try:
-            return os.path.relpath(name, base)
+            name = os.path.relpath(name, base)
         except ValueError:              # on another drive of Windows
-            return name
+            pass
+        return name.replace(os.sep, '/')
 
     out = ['# hackmap 1']
     files = {}

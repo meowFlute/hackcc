@@ -82,7 +82,7 @@ int main(int argc, char **argv)
         {"input-target", 1, 0, 'I'}, {"output-target", 1, 0, 'O'}, {"strip-debug", 0, 0, 'g'},
         {"strip-all", 0, 0, 'S'}, {"help", 0, 0, 'h'}, {0, 0, 0, 0}
     };
-    tool = tool_name(argv[0]);
+    tool = hackmap_file_name(argv[0]);
     bool stripping = strstr(tool, "strip") != NULL, debug = false, all = false;
     Format from = FMT_AUTO, to = FMT_AUTO;
     int c;

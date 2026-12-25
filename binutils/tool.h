@@ -18,8 +18,6 @@ typedef struct {
 
 extern const char *tool;                /* name for messages */
 
-/* the name of the program in argv[0], without its directory */
-const char *tool_name(const char *path);
 void     die(const char *fmt, ...);
 /* bfd names: elf32-hack, hack, binary, ihex, verilog */
 Format   format_by_name(const char *name);

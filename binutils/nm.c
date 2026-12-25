@@ -68,7 +68,7 @@ static void addr2line(const char *path, int n, char **args, bool functions)
 int main(int argc, char **argv)
 {
     const char *file = NULL;
-    tool = tool_name(argv[0]);
+    tool = hackmap_file_name(argv[0]);
     bool is_size = strstr(tool, "size") != NULL, is_a2l = strstr(tool, "addr2line") != NULL;
     bool sizes = false, functions = false;
     int c;

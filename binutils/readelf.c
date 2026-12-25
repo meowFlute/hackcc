@@ -211,7 +211,7 @@ int main(int argc, char **argv)
         {"symbols", 0, 0, 's'}, {"syms", 0, 0, 's'}, {"hex-dump", 1, 0, 'x'}, {"debug-dump", 0, 0, 'w'},
         {"help", 0, 0, 'H'}, {0, 0, 0, 0}
     };
-    tool = tool_name(argv[0]);
+    tool = hackmap_file_name(argv[0]);
     bool h = false, S = false, l = false, s = false, w = false;
     int c;
     while ((c = getopt_long(argc, argv, "ahlSsx:w", options, NULL)) != -1)

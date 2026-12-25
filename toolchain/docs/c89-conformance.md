@@ -1,7 +1,7 @@
 # C89 freestanding conformance profile
 
 **Target:** Strict ANSI C89 / ISO/IEC 9899:1990 freestanding implementation.
-**Status:** Prospective. The current backend is not yet conforming.
+**Status:** Implemented and tested as far as the tests below go; not certified.
 
 This profile distinguishes:
 
@@ -11,14 +11,13 @@ This profile distinguishes:
 
 ## Conformance claim
 
-The target is not conforming until it implements all required C89 language
-features and required freestanding-library headers, meets all C89 minimum
-translation limits, issues required diagnostics, and passes the conformance
-validation adopted by the project.
+No deviation from C89 for a freestanding implementation is known. That is a statement
+about the project's own tests (see the end of this page); no independent conformance
+suite has been run, so conformance is not claimed.
 
 The strict profile is `hack-cc --std=c89`. See
 [the implementation status](implementation-status.md) for what is tested and
-the known deviations.
+the known gaps.
 `long long` is outside C89 and is rejected in the strict C89 profile. Hack
 extensions may be added separately, but must not be described as C89 features.
 
@@ -152,10 +151,15 @@ The following are outside the hosted C89 library claim:
 
 The target's startup entry is implementation-defined as `int main(void)`.
 Startup initializes static storage, sets ABI registers, calls `main`, preserves
-its return status in RAM[13], and halts. This does not imply hosted `argc`,
-`argv`, `exit`, streams, or files.
+its return status in RAM[13], and halts. `main(int argc, char **argv)` is accepted as
+well, with both 0. This does not imply hosted `exit`, streams, or files.
 
-## Validation gates for a future conformance claim
+## Validation
+
+What there is: `test_c89.py` (required diagnostics, valid constructs, translation
+limits, semantics, floating point against the host), `test_compiler.py`,
+`test_folding.py`, and the random programs of `fuzz/`. What a conformance claim would
+need, by item:
 
 1. Audit every operation of PCC's trees and every lowering path against
    the ABI. Unsupported standard operations must be implemented, not silently
@@ -185,5 +189,5 @@ its return status in RAM[13], and halts. This does not imply hosted `argc`,
 6. Verify static-RAM/stack/heap collision rejection, `malloc` failure behavior,
    ROM overflow rejection, and no MMIO allocation.
 
-Passing the existing integration suite alone is not evidence of C89
-conformance.
+Missing for a claim: an independent conformance suite, and a review of item 1 that
+goes through every tree operation systematically instead of by random programs.

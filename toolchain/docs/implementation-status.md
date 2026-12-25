@@ -34,12 +34,19 @@ and address modes, is not used.
 
 ## Known gaps
 
-- An array or address of a member of a `const` struct is not itself taken as `const`, so
-  that assigning it to a plain pointer is not reported.
-- An identifier declared implicitly by a call stays visible after the block ends.
-- `hack-cc` accepts only `int main(void)`; the environment is freestanding.
-- `malloc` neither splits nor coalesces blocks.
-- There is no relocatable object format; `-c` output is assembly text.
+None of these is a deviation from freestanding C89 that is known.
+
+- The compiler has not been run on an independent conformance suite.
+- There is no check for stack overflow: the stack can run into the heap, or the screen.
+- `hack_putc` at `-Os` takes more cycles than at `-O1`; `-Os` is for size alone.
+- `-std=c99` and GNU extensions are only as good as PCC's front end; they are not tested.
+
+Decisions, not gaps:
+
+- `hack-cc -c` writes assembly text, not ELF. Such objects can be linked with others and
+  with C files. The linker works on this text, and `-Os` depends on seeing it all. The
+  binutils therefore read only finished programs.
+- `main(int argc, char **argv)` gets zeros: nothing starts programs with arguments.
 
 ## The back end
 
@@ -66,10 +73,13 @@ function pop its own arguments if all its calls are known, and compresses initia
 ## Tests
 
 - `make test` runs them, a few at a time.
-- `test_c89.py`: 166 programs that require a diagnostic, valid constructs, the minimum
+- `test_c89.py`: programs that require a diagnostic, valid constructs, the minimum
   translation limits, semantics, and floating point compared with the host's.
 - `test_folding.py`: floating constant expressions, compared with the host's.
 - `fuzz/fuzz.py`: random programs, compared with a host model of the target's types.
-- `fuzz/locals.py`: variables seen by a debugger at `-O1` against those at `-O0`.
+- `test_random_programs.py`: random programs that once found a bug.
+- `fuzz/shrink.py`: finds and shortens what is wrong in a program that `fuzz.py` kept.
+- `fuzz/locals.py`: variables seen by a debugger in optimized code against `-O0`. Run
+  it and `fuzz.py` for some minutes, with a new `-s`, after changing the back end.
 
 This is testing, not certification.

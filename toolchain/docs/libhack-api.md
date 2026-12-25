@@ -1,11 +1,9 @@
 # `libhack` API — v0.1
 
-**Status:** Prospective API; `<libhack.h>` and its memory, string, and
-allocation functions are implemented as selectively linked runtime helpers.
-`hack_getkey`, `hack_screen_clear`, and `hack_putc` are also implemented and
-tested. `<hack.h>` defines the MMIO addresses/macros and declares the console
-functions. The console functions share `hack_console.c` so screen clear can
-reset the cursor state used by `hack_putc`.
+**Status:** Implemented in `toolchain/runtime/` and tested. A program contains only the
+functions that it uses. The console functions share `hack_console.c`, so that
+`hack_screen_clear` can reset the cursor of `hack_putc`.
+
 `libhack` supplements a freestanding C89 core. It does not provide a hosted
 environment or claim hosted C89 library conformance.
 
@@ -99,7 +97,7 @@ unless the program calls `hack_screen_clear`.
 cursor (64 columns, 32 rows); `hack_invert()` exchanges black and white in its cell.
 
 `hack_switch(&from, &to)` saves the caller's stack and callee-saved registers and
-continues with others, which is all that cooperative processes need; `os/proc.c`
+continues with others, which is all that cooperative processes need; `proc.c` in hackos
 uses it, and `hack.h` tells how to start a function on a new stack.
 
 ## `<hackpad.h>`
@@ -143,9 +141,11 @@ code and do not depend on these public names.
 - `free(NULL)` has no effect. Passing any other pointer not returned by the
   allocator, or freeing it twice, has undefined behavior.
 
-`malloc`/`free` use only general RAM and MUST preserve the configured stack
-guard above the live `SP`. No allocation may overlap static objects, stack, or
-MMIO.
+`malloc` takes the first free block that is large enough and returns the rest of it to
+the list. `free` joins a block with free neighbours, and gives the lowest one back to the
+room between heap and stack. A block costs one word more than its size. `malloc` keeps
+256 words free above the live `SP`; a stack that grows further than that later on
+overwrites the heap.
 
 ## Keyboard/MMIO boundaries
 

@@ -1,13 +1,14 @@
 # Hack C89 ABI — v0.1
 
-- **Status:** Prospective target ABI; not fully implemented.
+- **Status:** Implemented by hackcc. Code that is linked together must follow it.
 - **Language target:** Strict ANSI C89 / ISO/IEC 9899:1990, freestanding.
 - **Machine:** nand2tetris Hack, 16-bit words, word-addressed data RAM, separate instruction ROM.
 - **C byte:** 16 bits (`CHAR_BIT == 16`).
 
-This document defines the C data and call ABI. It does not claim that the
-compiler implements every rule below. See
-[implementation status](implementation-status.md).
+This document defines the C data and call ABI. `toolchain/tests/test_compiler.py`
+tests most of it; known deviations would be in the
+[implementation status](implementation-status.md). Section 10 tells what `-Os` does
+differently within a program.
 
 ## 1. Machine and memory map
 
@@ -45,23 +46,23 @@ zero while idle.
   are materialized by startup code; `.bss` is zeroed before `main`.
 - `SP` points to the next free stack word. Startup initializes it to
   `max(256, static_end)`. The stack grows upward.
-- `HACK_MIN_STACK_WORDS` is a link/startup configuration value, defaulting to
-  256 words. The link-time reserve check is:
+- At least 256 words must be left for the stack (`MIN_STACK_WORDS` in
+  `scripts/hack-cc`). The check at link time is:
 
   ```text
   SP_init = max(256, static_end)
-  SP_init + HACK_MIN_STACK_WORDS <= 16384
+  SP_init + MIN_STACK_WORDS <= 16384
   ```
 
-  A build failing this condition MUST be rejected. This reserve is a minimum
+  `hack-cc` rejects a program that fails it. This reserve is a minimum
   headroom, not a guarantee against arbitrary recursion or unbounded stack
   growth.
-- The heap grows downward from the exclusive upper boundary 16384. `malloc`
-  MUST account for allocator metadata and MUST return `NULL` rather than
-  overlap the live stack or violate the configured stack guard.
+- The heap grows downward from the exclusive upper boundary 16384. Each block
+  has one word with its size before it. `malloc` returns `NULL` rather than
+  come closer than 256 words to the stack as it is at that moment. The stack may
+  grow into the heap later; nothing checks that.
 - Static data MUST NOT extend into screen MMIO. A static/link-time collision
-  with MMIO is a build error. Stack/heap exhaustion in release builds is
-  undefined behavior; debug builds SHOULD check the stack/heap boundary.
+  with MMIO is a build error. Stack exhaustion is undefined behavior.
 - `malloc(0)` returns `NULL`; `free(NULL)` has no effect.
 - A `size_t` value can represent sizes up to 65535 C bytes. Actual static,
   heap, and automatic objects still have to fit the physical RAM available to
@@ -95,8 +96,9 @@ A caller that needs a caller-clobbered value after a call must save it.
 | RAM[13] | One-word return, or low word of a two-word return | no |
 | RAM[14..15] | Register variables | **yes** |
 
-A two-word value may live in the pairs RAM[5:6], RAM[7:8], RAM[10:11] or
-RAM[14:15], low word first.
+The words of a `long` or `float` variable are placed one by one: in any two of the
+register variables, on the stack, or one here and one there. `double`, aggregates and
+variables whose address is taken are always in memory.
 
 ### Private helpers
 
@@ -212,9 +214,9 @@ Function pointers are distinct from data pointers and are not convertible to
 `void *` in the supported Hack ABI. A ROM address `pc` in 0..32767 is encoded
 as `pc + 1`; zero is the null function pointer. This allows ROM address 0 to
 remain a valid function entry, and 32768 fits in an unsigned 16-bit word.
-Indirect calls check for null in debug/runtime-checked builds, then subtract 1
-and jump to the decoded ROM address. Calling through null or an invalid
-encoding is undefined behavior.
+Indirect calls subtract 1 and jump to the decoded ROM address. Calling through
+null or an invalid encoding is undefined behavior; in fact `__hack_icall` then
+stays in an endless loop.
 
 Function-pointer integer conversions are implementation-defined: conversion
 to an integer exposes the encoded 16-bit value; conversion from an integer
@@ -342,15 +344,17 @@ arguments. There are no small-aggregate register-return exceptions.
 
 ## 8. Startup and termination
 
-`crt0` performs static initialization without relying on an initialized C
-stack, then:
+`hack-cc` generates the startup code (`startup_code()`), which
 
-1. sets `SP = max(256, static_end)` and `LCL = 0`;
-2. initializes `libhack` allocator and text-cursor state;
-3. does not clear screen MMIO implicitly;
-4. calls `int main(void)` through the normal ABI;
-5. leaves `main`'s 16-bit return status in RAM[13] and enters the emulator's
-   halt loop without making another call.
+1. clears `[16, static_end)`;
+2. sets `SP = max(256, static_end)`, `LCL = 0` and RAM[13] to 0;
+3. stores the initial values of static objects, unpacking them if they are packed;
+4. calls `main` through the normal ABI. If `main` has parameters (`argc`, `argv`),
+   they are 0: words below the return address, never removed;
+5. leaves `main`'s 16-bit return status in RAM[13] and enters the endless loop
+   `($halt) @$halt 0;JMP`, which the emulators recognize.
+
+It does not clear the screen. The state of `libhack` is ordinary static data.
 
 RAM[0..15] scratch values other than the defined startup state are not C
 program state and are not guaranteed initialized.
@@ -361,8 +365,9 @@ program state and are not guaranteed initialized.
   the assembler predefines (`SP`, `LCL`, `ARG`, `THIS`, `THAT`, `SCREEN`,
   `KBD`, `R0`-`R15`) get a `$` suffix. The reserved C name `__hack_sp` denotes
   the live stack pointer, RAM[0].
-- `static` objects and functions are emitted as `name.N`, with N unique in the
-  translation unit, plus a deterministic translation-unit prefix.
+- The compiler emits a file's `static` objects and functions under their own names and
+  those of a function as `name.N`. The linker gives all of them, and `.L` labels, a
+  prefix `__hu<hash>_` that is unique to the file.
 - Compiler/runtime labels and private helper symbols use the reserved
   `__hack_` or `.L` prefix. Compiler-generated block copies, aggregate initialization,
   and zero-fill MUST use inline code or private helpers, not calls to public
@@ -376,8 +381,22 @@ program state and are not guaranteed initialized.
   functions with their specified C89 semantics; defining a user function with
   one of those names is outside the strictly conforming profile. Supporting
   such overrides, if desired, is a documented toolchain extension. The linker
-  SHOULD support selective archive extraction of runtime helpers to avoid
-  including unreferenced code and to control ROM use; duplicate strong
-  definitions among user objects remain errors.
+  includes only the runtime functions that a program refers to.
 - Function-pointer relocations apply the `+1` encoding after the ROM address is
   resolved.
+
+## 10. What `-Os` does within a program
+
+These changes are made by `hack-cc` when it links (`share_returns`, `share_calls`,
+`share_sequences`). The objects that `-c` writes do not have them yet:
+
+- A function of which every call is known (its address is not taken) may remove
+  some of its argument words itself and return its result in `D`, too, by jumping to
+  a shared `$returnN` or `$valueN`. Its callers then remove only the rest.
+- Callers may push the last argument and the return address in a shared `$call0_f` or
+  `$call1_f`.
+- Instruction sequences may be moved into `$sharedN`, which take their return
+  address in `D` and keep it in `__hack_v_shared`.
+
+Assembly code that a C program calls must therefore return exactly as section 7 says;
+names starting with `__hack_` are left alone.

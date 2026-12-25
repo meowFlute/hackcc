@@ -16,8 +16,9 @@ A C89 compiler, assembler and binary utilities for the Hack computer of
     scripts/hack-cc -O1 prog.c -o prog.elf      # -O0, or -Os for small code
     binutils/hack-objdump -S prog.elf
 
-The compiler is new. See the
-[status](toolchain/docs/implementation-status.md) for what works.
+See the
+[status](toolchain/docs/implementation-status.md) for what works, and [AGENTS.md](AGENTS.md)
+to work on it.
 
 To run programs, use [hackemu](https://github.com/meowFlute/hackemu), which has a
 debugger and a window with the Hack's screen. `make test` needs it, too: in `../hackemu`,

@@ -20,6 +20,7 @@ esac
 NAME=hackcc-$VERSION-$SYSTEM-$ARCH
 rm -rf $WORK
 mkdir -p dist
+export MACOSX_DEPLOYMENT_TARGET=11.0
 
 # The programs in C. Linked statically where that is possible, they run on any version.
 CC=gcc

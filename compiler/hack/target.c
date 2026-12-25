@@ -5,11 +5,13 @@
 #include "pass1.h"
 #include "pass2.h"
 #include "unicode.h"
+#include "debug.h"
 #undef n_type
 #define n_type ptype
 #undef n_ap
 
 int hack_last_param;
+char hack_param_moved[MAX_MOVED];
 
 /*
  * Data: `.var name words scope`, then `.init` and `.reloc` for what is not 0.
@@ -19,7 +21,7 @@ static int data_at;			/* the next word */
 static unsigned bits;			/* bit-fields of that word */
 static int nbits;
 
-static char *
+char *
 data_symbol(struct symtab *sp)
 {
 	static char buf[300];
@@ -63,6 +65,7 @@ declare_data(struct symtab *sp, int words)
 	printf(".var %s %d %s\n", data_name, words > 0 ? words : 1,
 	    sp->slevel || sp->sclass == STATIC || sp->sclass == USTATIC ?
 	    "static" : "global");
+	debug_data(sp, data_name);
 }
 
 void
@@ -305,14 +308,16 @@ bfcode(struct symtab **sp, int cnt)
 {
 	extern P1ND *cftnod;
 	TWORD t = DECREF(cftnsp->stype);
-	int i, hidden = hidden_result(t);
+	int i, at, words, hidden = hidden_result(t);
 	P1ND *n, *r;
 
 	hack_last_param = -1;
+	memset(hack_param_moved, 0, sizeof hack_param_moved);
 	for (i = 0; i < cnt; i++) {
 		if (hidden)
 			sp[i]->soffset -= SZINT;
 		hack_last_param = sp[i]->soffset / SZINT;
+		debug_parameter(sp[i], hack_last_param);
 	}
 	if (hidden) {
 		r = block(REG, NULL, NULL, INCREF(INCREF(t)), cftnsp->sdf,
@@ -337,6 +342,11 @@ bfcode(struct symtab **sp, int cnt)
 		if (ISSOU(sp[i]->stype) || cisreg(sp[i]->stype) == 0 ||
 		    (cqual(sp[i]->stype, sp[i]->squal) & VOL))
 			continue;
+		at = -(sp[i]->soffset / SZINT);
+		words = tsize(sp[i]->stype, sp[i]->sdf, sp[i]->sss) / SZINT;
+		while (--words >= 0)
+			if (at - words >= 0 && at < MAX_MOVED)
+				hack_param_moved[at - words] = 1;
 		n = tempnode(0, sp[i]->stype, sp[i]->sdf, sp[i]->sss);
 		r = nametree(sp[i]);
 		n = block(ASSIGN, n, r, n->n_type, n->pdf, n->pss);

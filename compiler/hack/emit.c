@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "hack.h"
+#include "debug.h"
 
 extern char *ftitle;
 static int depth;		/* of the stack, from SP on entry */
@@ -51,13 +52,17 @@ move_sp(int n, int live_d)
 		return;
 	if (k <= 3 || live_d) {
 		out("@SP\n");
-		while (k--)
+		while (k--) {
 			out("%s\n", n > 0 ? "M=M+1" : "M=M-1");
+			depth += n > 0 ? 1 : -1;
+			say_depth();
+		}
 	} else {
 		out("@%d\nD=A\n@SP\n", k);
 		out("%s\n", n > 0 ? "M=D+M" : "M=M-D");
+		depth += n;
+		say_depth();
 	}
-	depth += n;
 	at_valid = 0;
 }
 
@@ -129,14 +134,18 @@ leave(void)
 	n = depth;
 	if (hack_opt == 2 || n == 0) {
 		move_sp(-n, 0);
-		out("@SP\nAM=M-1\nA=M\n0;JMP\n");
+		out("@SP\nAM=M-1\n");
 	} else if (n < 3) {
 		out("@SP\n");
-		while (n--)
+		while (n--) {
 			out("M=M-1\n");
-		out("AM=M-1\nA=M\n0;JMP\n");
+			depth--;
+			say_depth();
+		}
+		out("AM=M-1\n");
 	} else
-		out("@%d\nD=A\n@SP\nAM=M-D\nA=M\n0;JMP\n", n + 1);
+		out("@%d\nD=A\n@SP\nAM=M-D\n", n + 1);
+	out(".sp -1\nA=M\n0;JMP\n");
 }
 
 static void
@@ -176,7 +185,6 @@ print(struct ins *i)
 		return;
 	case I_POP:
 		move_sp(-i->op.val, i->live_d);
-		say_depth();
 		return;
 	case I_CALL:
 	case I_HELP:
@@ -196,6 +204,8 @@ print(struct ins *i)
 	case I_RET:
 		leave();
 		return;
+	case I_VAL:
+		return;
 	case I_A:
 		break;
 	}
@@ -214,7 +224,7 @@ print(struct ins *i)
 		j = i;
 		do
 			j = j->prev;
-		while (j->kind == I_LOC);
+		while (IS_NOTE(j));
 		if (!(j->kind == I_C && j->jump && j->jump != JMP &&
 		    !(j->dest & TO_A) && same_op(&j->prev->op, &i->op) &&
 		    j->prev->kind == I_A))
@@ -285,20 +295,19 @@ emit_function(struct interpass_prolog *ipp)
 	else
 		for (i = code.next; i != &code; i = i->next)
 			i->live_d = 1;
-	out(".ftype %s i\n.func %s %s\n(%s)\n", ipp->ipp_name,
-	    ipp->ipp_name, ipp->ipp_vis ? "global" : "static", ipp->ipp_name);
+	debug_return_type(ipp->ipp_name);
+	out(".func %s %s\n(%s)\n", ipp->ipp_name,
+	    ipp->ipp_vis ? "global" : "static", ipp->ipp_name);
+	debug_function();
 	number_labels();
 	depth = 0;
 	at_valid = 0;
-	if (frame_size)
-		say_depth();
-	i = code.next;
-	if (i->kind == I_LOC) {
-		print(i);
-		i = i->next;
-	}
-	move_sp(frame_size, 0);
 	say_depth();
+	i = code.next;
+	debug_start();
+	/* The code that sets up the frame and moves parameters */
+	out(".loc %d %s\n", function_line, ftitle);
+	move_sp(frame_size, 0);
 	for (k = 0; k < 16; k++)
 		if (saved_regs[k] >= 0) {
 			out("@%d\nD=M\n", k);
@@ -308,6 +317,9 @@ emit_function(struct interpass_prolog *ipp)
 			out(".save %d %d\n", k, saved_regs[k]);
 		}
 	for (; i != &code; i = i->next)
-		if (i->kind != I_LOC || i->op.val >= 0)
+		if (i->kind != I_LOC || i->op.val >= 0) {
+			debug_at(i);
 			print(i);
+			debug_after(i);
+		}
 }

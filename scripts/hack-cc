@@ -164,7 +164,7 @@ def compile_unit(source, include_dirs=None, defines=None, optimize="0",
     messages = result.stderr
     if not result.returncode:
         result = subprocess.run(
-            [str(COMPILER), f"-std={std or 'gnu89'}", *options, "-"],
+            [str(COMPILER), f"-std={std or 'gnu89'}", "-g", *options, "-"],
             input=result.stdout, capture_output=True)
         messages += result.stderr
     if messages and (show_warnings or result.returncode):
@@ -645,6 +645,8 @@ def share_calls(units, shared):
                 label, "D=A", f"@{helper}", "0;JMP"]
             code += [line for line in debug
                      if not line.startswith((".loc ", ".sp "))]
+            # The depth of the stack when the function returns
+            code += [line for line in debug if line.startswith(".sp ")][-1:]
             position = at[end]
         result.append("\n".join(code + lines[position:]) + "\n")
     return result
@@ -969,7 +971,7 @@ def main():
                 if section in linked_helpers:
                     continue
                 linked_helpers.add(section)
-                units.append(".unit -\n" + text)
+                units.append(".unit -\n.loc 0\n" + text)
             elif name in runtime_helpers and name not in linked_helpers:
                 source = runtime_helpers[name]
                 assembly = compile_unit(source, optimize=(
@@ -987,7 +989,7 @@ def main():
                 all_vars.extend(var_decls)
                 all_initializers.extend(initializers)
                 all_functions.update(functions)
-                units.append(".unit -\n" + helper_code)
+                units.append(".unit -\n.loc 0\n" + helper_code)
                 linked_helpers.add(name)
             else:
                 continue
@@ -1003,7 +1005,7 @@ def main():
         units = share_sequences(units, shared)
         if any(name.startswith("$shared") for name in shared):
             all_vars.append((SHARED_RETURN, 1))
-        units.append(".unit -\n" + "".join(shared.values()))
+        units.append(".unit -\n.loc 0\n" + "".join(shared.values()))
         all_functions.update(dict.fromkeys(shared, "static"))
     all_vars, all_initializers, unpack = smallest_initializers(
         all_vars, all_initializers, args.optimize == "s")
@@ -1024,7 +1026,7 @@ def main():
         + initialization_code(all_initializers)
         + ENTRY
         + "".join(units)
-        + ".unit -\n" + HALT
+        + ".unit -\n.loc 0\n" + HALT
     )
     check_linked_symbols(linked_assembly, all_vars)
     if args.save_asm:

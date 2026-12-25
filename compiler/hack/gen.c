@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "hack.h"
+#include "debug.h"
 
 int hack_opt = 1, hack_debug;
 struct ins code;
@@ -18,6 +19,7 @@ struct temp {
 	int place;		/* or its place in the frame, if >= 0 */
 	char nonneg;		/* never negative as an int */
 	int defs, uses;
+	char set;		/* an assignment was compiled */
 };
 static struct temp *temps;
 static int temp_base, ntemps;
@@ -223,6 +225,20 @@ static struct temp *
 temp(NODE *p)
 {
 	return &temps[p->n_rval - temp_base];
+}
+
+/* The cells of a temporary; -1: it is in the frame, at *lo. */
+int
+temp_cells(int n, int *lo, int *hi)
+{
+	struct temp *t = &temps[n - temp_base];
+
+	*lo = t->cell[0];
+	*hi = t->cell[1];
+	if (t->place < 0)
+		return 0;
+	*lo = t->place;
+	return -1;
 }
 
 static int
@@ -900,9 +916,67 @@ add_to(NODE *p, int n)
 	op(TO_M, (n > 0 ? C_AINC : C_ADEC) + C_MEM)->vol = ISVOL(p->n_qual);
 }
 
+/* The variable that p, a temporary, stands for: its number + 1, or 0 */
+static int
+variable(NODE *p)
+{
+	int v;
+
+	for (v = 0; p->n_op == TEMP && v < nvariables; v++)
+		if (variables[v].temp == p->n_rval)
+			return v + 1;
+	return 0;
+}
+
+/* The instructions after `start` have assigned r to l. */
+static void
+assigned(struct ins *start, NODE *l, NODE *r)
+{
+	struct ins *i, *a = NULL;
+	struct temp *t;
+	int v = variable(l);
+	CONSZ c;
+
+	if (v == 0)
+		return;
+	t = temp(l);
+	for (i = start->next; i != &code; i = i->next) {
+		if (i->kind == I_C && (i->dest & TO_M) && a && i->var == 0 &&
+		    a->op.kind == O_CELL && (a->op.val == t->cell[0] ||
+		    a->op.val == t->cell[1]))
+			i->var = v;
+		if (i->kind == I_A)
+			a = i;
+		else if (i->kind != I_C || (i->dest & TO_A))
+			a = NULL;
+	}
+	i = add(I_VAL);
+	i->what = V_SET;
+	i->var = v;
+	i->first = variables[v - 1].param && !t->set;
+	t->set = 1;
+	if (ISCONST(r)) {
+		c = getlval(r);
+		i->n = words(l->n_type);
+		i->value[0] = (short)c;
+		i->value[1] = (short)(c >> 16);
+	}
+}
+
+static void assign1(NODE *, NODE *, int);
+
 /* l = r for one word; with dest = TO_D, D is the value afterwards. */
 static void
 assign(NODE *l, NODE *r, int dest)
+{
+	struct ins *start = code.prev;
+
+	assign1(l, r, dest);
+	assigned(start, l, r);
+}
+
+static void
+assign1(NODE *l, NODE *r, int dest)
 {
 	int vol = ISVOL(l->n_qual), m, v, o = r->n_op, c;
 	NODE *x, *y;
@@ -1104,6 +1178,7 @@ split(NODE *p, NODE **lo, NODE **hi)
 	NODE *l, *r, *bl, *bh, *t;
 	int n, c, vol = ISVOL(p->n_qual), uns = p->n_type == ULONG;
 	struct temp *tp;
+	struct ins *start;
 
 	if (ISWORD(p->n_type)) {	/* extend it */
 		*lo = p;
@@ -1170,6 +1245,7 @@ split(NODE *p, NODE **lo, NODE **hi)
 			l->n_left = keep(l->n_left);
 		split(p->n_right, &bl, &bh);
 		split(l, lo, hi);
+		start = code.prev;
 		/* Not to change what is still to be read */
 		r = p->n_right;
 		if (contains(bh, *lo) || (l->n_op != TEMP && !pure(bh, 1) &&
@@ -1177,6 +1253,7 @@ split(NODE *p, NODE **lo, NODE **hi)
 			settle(&bl, &bh);
 		assign(*lo, bl, 0);
 		assign(*hi, bh, 0);
+		assigned(start, l, p->n_right);
 		if (l->n_op != TEMP) {
 			*lo = bl;
 			*hi = bh;
@@ -1905,6 +1982,8 @@ statement(NODE *p)
 	case FORCE:
 		if (words(t) == 2) {
 			split(l, &lo, &hi);
+			if (helped(hi))
+				settle(&lo, &hi);
 			assign(cell(13), lo, 0);
 			assign(cell(9), hi, 0);
 		} else
@@ -2093,7 +2172,12 @@ forward(void)
 				} else
 					*use = e;
 				stmts[j]->ip_node = tidy(q);
+				/* a note for function() */
+				q = p->n_left;
 				stmts[i]->ip_node = con(0);
+				stmts[i]->ip_node->n_name = "$";
+				stmts[i]->ip_node->n_left = q;
+				stmts[i]->ip_node->n_right = p->n_right;
 				break;
 			}
 			/* v = v + d, for e = v */
@@ -2167,14 +2251,19 @@ function(struct interpass_prolog *pro, struct interpass_prolog *epi)
 		lineno = ip->lineno;
 		switch (ip->type) {
 		case IP_NODE:
-			if (ip->ip_node->n_op == ICON)
+			if (ip->ip_node->n_op == ICON) {
+				if (strcmp(ip->ip_node->n_name, "$") == 0)
+					assigned(code.prev, ip->ip_node->n_left,
+					    ip->ip_node->n_right);
 				break;
+			}
 			if (ip->lineno != line)
 				add(I_LOC)->op.val = line = ip->lineno;
 			statement(ip->ip_node);
 			break;
 		case IP_DEFLAB:
 			label(ip->ip_lbl);
+			line = -1;
 			break;
 		case IP_ASM:
 			if (ip->ip_asm[0])

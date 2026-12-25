@@ -72,6 +72,10 @@ int kwdecode(struct symtab *s);
 #else
 #define STABS_LINE(x)
 #endif
+/* The line of the first token of a statement, for the debugger */
+int stmtline, stmtnew;
+#define	YY_DECL	static int token(void)
+YY_DECL;
 #if defined(FLEX_SCANNER) && YY_FLEX_SUBMINOR_VERSION == 31
 /* Hack to avoid unnecessary warnings */
 FILE *yyget_in  (void);
@@ -200,6 +204,20 @@ extern void yyset_lineno (int);
 .			{ /* ignore bad characters */ }
 
 %%
+
+int
+yylex(void)
+{
+	int t = token();
+
+	if (stmtnew) {
+		stmtline = lineno;
+		stmtnew = 0;
+	}
+	if (t == ';' || t == '{' || t == '}' || t == C_ELSE || t == C_DO)
+		stmtnew = 1;
+	return t;
+}
 
 int issyshdr;
 

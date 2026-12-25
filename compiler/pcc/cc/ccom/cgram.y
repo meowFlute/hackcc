@@ -166,6 +166,8 @@ int fun_inline;	/* Reading an inline function */
 int oldstyle;	/* Current function being defined */
 static struct symtab *xnf;
 static int tagseen;
+/* The next token starts a statement: it may have been read already. */
+#define NEWSTMT	(yychar == YYEMPTY ? (stmtnew = 1) : (stmtline = lineno))
 static int enumval(P1ND *);
 extern int enummer, tvaloff, inattr;
 extern struct rstack *rpole;
@@ -249,6 +251,7 @@ struct savbc {
 	int brklab;
 	int contlab;
 	int flostat;
+	int line;
 	int swx;
 	struct xalloc *bkptr;
 	int bkoff;
@@ -939,10 +942,16 @@ statement:	   e ';' { ecomp(eve($1)); symclear(blevel); }
 			reached = 1;
 			resetbc(0);
 		}
-		|  forprefix .e ')' statement
+		|  forprefix .e ')' { NEWSTMT; } statement
 			{  plabel( contlab );
 			    if( flostat&FCONT ) reached = 1;
-			    if( $2 ) ecomp( $2 );
+			    if( $2 ) {
+				int line = stmtline;
+
+				stmtline = savbc->line;
+				ecomp( $2 );
+				stmtline = line;
+			    }
 			    branch($1);
 			    plabel( brklab );
 			    if( (flostat&FBRK) || !(flostat&FLOOP) ) reached = 1;
@@ -954,7 +963,13 @@ statement:	   e ';' { ecomp(eve($1)); symclear(blevel); }
 		| switchpart statement
 			{ if( reached ) branch( brklab );
 			    plabel( $1 );
-			    swend();
+			    {
+				int line = stmtline;
+
+				stmtline = savbc->line;
+				swend();
+				stmtline = line;
+			    }
 			    plabel( brklab);
 			    if( (flostat&FBRK) || !(flostat&FDEF) ) reached = 1;
 			    resetbc(FCONT);
@@ -1042,7 +1057,7 @@ statement:	   e ';' { ecomp(eve($1)); symclear(blevel); }
 		|   ';'
 		|  error  ';'
 		|  error '}'
-		|  label statement
+		|  label { NEWSTMT; } statement
 		;
 
 asmstatement:	   C_ASM mvol '(' svstr ')' { send_passt(IP_ASM, mkpstr($4)); }
@@ -1102,6 +1117,7 @@ doprefix:	C_DO {
 ifprefix:	C_IF '(' e ')' {
 			xcbranch(eve($3), $$ = getlab());
 			reached = 1;
+			NEWSTMT;
 		}
 		;
 ifelprefix:	  ifprefix statement C_ELSE {
@@ -1126,6 +1142,7 @@ whprefix:	  C_WHILE  '('  e  ')' {
 				p1tfree($3);
 			else
 				xcbranch($3, brklab);
+			NEWSTMT;
 		}
 		;
 forprefix:	  C_FOR  '('  .e  ';' .e  ';' {
@@ -1178,6 +1195,7 @@ switchpart:	   C_SWITCH  '('  e ')' {
 			branch( $$ = getlab());
 			swstart(num, t);
 			reached = 0;
+			NEWSTMT;
 		}
 		;
 /*	EXPRESSIONS	*/
@@ -1430,7 +1448,7 @@ flend(void)
 	if (!isinlining && sspflag && blevel == 2)
 		sspend();
 #ifdef STABS
-	if (gflag && blevel > 2)
+	if (gflag)
 		stabs_rbrac(blevel);
 #endif
 	--blevel;
@@ -1519,6 +1537,7 @@ savebc(void)
 	bc->brklab = brklab;
 	bc->contlab = contlab;
 	bc->flostat = flostat;
+	bc->line = stmtline;
 	bc->next = savbc;
 	savbc = bc;
 	flostat &= FP_CONTR_CBR;

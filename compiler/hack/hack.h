@@ -46,8 +46,11 @@ enum {
 	I_POP,		/* SP -= op.val */
 	I_TABLE,	/* go to table[D] */
 	I_RET,
-	I_LOC		/* source line op.val */
+	I_LOC,		/* source line op.val */
+	I_VAL		/* something about variable `var`, see where.c */
 };
+#define IS_NOTE(i)	((i)->kind == I_LOC || (i)->kind == I_VAL)
+enum { V_SET, V_LOST, V_STORED, V_KILL };
 
 struct ins {
 	struct ins *next, *prev;
@@ -57,10 +60,16 @@ struct ins {
 	struct opnd op;
 	unsigned uses;		/* I_HELP, I_RET: registers read */
 	int back;		/* I_CALL, I_HELP: return label */
-	int *table, n;
+	int *table, n;		/* I_VAL: n words of value */
 	int weight;		/* how often it runs, estimated */
 	struct opnd *at;	/* what A holds before it, if known */
 	int copy;		/* store of a copy of this cell, if not 0 */
+	int var;		/* 1 + variable: I_VAL, or a store that is part
+				 * of an assignment to it */
+	int line;		/* set in debug_function() */
+	short what;		/* V_... */
+	short value[2];		/* V_SET: the constant it is set to */
+	short first;		/* V_SET: a parameter leaves its place */
 };
 
 /* RAM[0-15] are cells 0-15; cells from 16 on get their place in alloc.c. */
@@ -88,6 +97,11 @@ void optimize(int allocated);
 void dead_code(void);
 void set_live_d(void);
 void allocate(void);
+int final_cell(int);			/* register, or cell with a place */
+int temp_cells(int temp, int *lo, int *hi);
+void check_stored(void);
+void debug_function(void), debug_start(void);
+void debug_at(struct ins *), debug_after(struct ins *);
 void emit_function(struct interpass_prolog *);
 
 /* Liveness of cells and, as cell 1, of D. */

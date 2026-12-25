@@ -17,7 +17,9 @@ enum { ATTR_P2STRUCT = ATTR_MI_MAX + 100 };	/* see p2tree() */
 
 extern int hack_opt;		/* 0: none, 1: normal, 2: for size */
 extern int hack_debug;
-extern int hack_last_param;	/* frame position of the last parameter */
+extern int hack_last_param;
+#define MAX_MOVED	256
+extern char hack_param_moved[];	/* [-place]: it is in a temporary */	/* frame position of the last parameter */
 
 NODE *talloc(void);
 

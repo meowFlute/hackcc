@@ -66,7 +66,7 @@ typedef unsigned long long U_CONSZ;
 typedef long long OFFSZ;
 
 #define CONFMT	"%lld"
-#define LABFMT	"L.%d"		/* data without a name of its own */
+#define LABFMT	".S%d"		/* data without a name of its own */
 
 #undef FIELDOPS
 #define TARGET_ENDIAN	TARGET_LE
@@ -83,6 +83,7 @@ typedef long long OFFSZ;
 #define szty(t)	1		/* numbers a temporary takes */
 #define NO_COMPLEX
 
+#define STABS			/* debug.c */
 #define HOST_FLOAT		/* hostfloat.c */
 #define USE_IEEEFP_32
 #define USE_IEEEFP_64

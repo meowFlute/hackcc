@@ -8,7 +8,7 @@ INC = -DGCC_COMPAT -D_GNU_SOURCE -D_ISOC99_SOURCE -Ihack -I$(CCOM) -I$(CPP) -Ipc
 
 FRONT = builtins compat complex gcc_compat init inline main optim params \
 	pftn symtabs trees common unicode softfloat cgram scan
-BACK = hostfloat target gen opt alloc emit
+BACK = hostfloat target debug gen opt alloc where emit
 vpath %.c $(CCOM) $(CPP) pcc/mip pcc/common hack $(O)
 
 all: hack-cpp hack-ccom

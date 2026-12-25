@@ -3309,7 +3309,7 @@ send_passt(int type, ...)
 
 	ip = xmalloc(sz);
 	ip->type = type;
-	ip->lineno = lineno;
+	ip->lineno = type == IP_NODE ? stmtline : lineno;
 	switch (type) {
 	case IP_NODE:
 		ip->ip_node = va_arg(ap, NODE *);

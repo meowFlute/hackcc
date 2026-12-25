@@ -7,7 +7,7 @@ int saved_regs[16];
 int *places;
 
 static unsigned long **edge;	/* which cells may not share a register */
-static int *weight, *same_as, *home;
+static int *weight, *same_as, *home, *reg;
 static char *crosses;		/* lives across a call */
 
 #define HOME_NONE 1
@@ -54,7 +54,10 @@ weigh(void)
 	}
 }
 
-/* Find stores that copy one cell to another, and parameters. */
+/*
+ * Find stores that copy one cell to another, and parameters. The place of a
+ * parameter that was moved to a temporary is free for it.
+ */
 static void
 find_copies(void)
 {
@@ -62,7 +65,7 @@ find_copies(void)
 	int from = 0, param = HOME_NONE;
 
 	for (i = code.next; i != &code; i = i->next) {
-		if (i->kind == I_A || i->kind == I_LOC)
+		if (i->kind == I_A || IS_NOTE(i))
 			continue;
 		if (i->kind != I_C) {
 			from = 0;
@@ -87,7 +90,9 @@ find_copies(void)
 			    TO_M)) {
 				if (i->at->kind == O_CELL && i->at->val > 1)
 					from = i->at->val;
-				if (i->at->kind == O_FRAME && i->at->val < 0)
+				if (i->at->kind == O_FRAME && i->at->val < 0 &&
+				    -i->at->val < MAX_MOVED &&
+				    hack_param_moved[-i->at->val])
 					param = i->at->val;
 			}
 		}
@@ -183,17 +188,26 @@ by_weight(const void *a, const void *b)
 	return weight[x] != weight[y] ? weight[y] - weight[x] : x - y;
 }
 
+/* What cell c became. */
+int
+final_cell(int c)
+{
+	c = find(c);
+	return reg[c] >= 0 ? reg[c] : c;
+}
+
 void
 allocate(void)
 {
 	static const char order[] = { 5, 6, 7, 8, 13, 9, 4, 3, 2 };
 	static const char kept[] = { 10, 11, 12, 14, 15 };
-	int *list, n = 0, c, k, r, *reg, used, spilled = 0;
+	int *list, n = 0, c, k, r, used, spilled = 0;
 	struct ins *i;
 
 	for (k = 0; k < 16; k++)
 		saved_regs[k] = -1;
 	liveness();
+	check_stored();
 	edge = zalloc(ncells * sizeof *edge);
 	weight = zalloc(ncells * sizeof *weight);
 	same_as = zalloc(ncells * sizeof *same_as);
@@ -259,9 +273,9 @@ allocate(void)
 			spilled++;
 	frame_size += spilled;
 	for (i = code.next; i != &code; i = i->next)
-		if (i->kind == I_A && i->op.kind == O_CELL) {
-			c = find(i->op.val);
-			i->op.val = reg[c] >= 0 ? reg[c] : c;
+		if ((i->kind == I_A || i->kind == I_VAL) &&
+		    i->op.kind == O_CELL) {
+			i->op.val = final_cell(i->op.val);
 			/* Loading a parameter that stays: no copy */
 		} else if (i->kind == I_A && i->op.kind == O_FRAME &&
 		    i->op.val < 0)

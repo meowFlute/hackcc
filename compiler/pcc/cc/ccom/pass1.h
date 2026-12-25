@@ -211,6 +211,7 @@ extern	int blevel;
 extern	int oldstyle;
 
 extern	int lineno, nerrors, issyshdr;
+extern	int stmtline, stmtnew;
 
 extern	char *ftitle;
 extern	struct symtab *cftnsp;

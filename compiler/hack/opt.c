@@ -17,7 +17,7 @@ following(struct ins *i)
 {
 	do
 		i = i->next;
-	while (i->kind == I_LOC && i != &code);
+	while (IS_NOTE(i) && i != &code);
 	return i;
 }
 
@@ -26,7 +26,7 @@ before(struct ins *i)
 {
 	do
 		i = i->prev;
-	while (i->kind == I_LOC && i != &code);
+	while (IS_NOTE(i) && i != &code);
 	return i;
 }
 
@@ -52,6 +52,22 @@ ends_block(struct ins *i)
 	return is_jump(i) || i->kind == I_TABLE || i->kind == I_RET;
 }
 
+/* A store in i is about to go, as it is not needed or (`at`) done already. */
+static void
+not_stored(struct ins *i, struct opnd *at)
+{
+	struct ins *n;
+
+	if (i->var == 0)
+		return;
+	n = add_after(i, I_VAL);
+	n->var = i->var;
+	n->what = at ? V_STORED : V_LOST;
+	if (at)
+		n->op = *at;
+	i->var = 0;
+}
+
 /* Note in each instruction what A is before it. */
 void
 find_operands(void)
@@ -67,7 +83,8 @@ find_operands(void)
 			if ((i->dest & TO_A) || i->jump == JMP)
 				a = NULL;
 			break;
-		case I_LOC: break;
+		case I_LOC:
+		case I_VAL: break;
 		default: a = NULL;
 		}
 	}
@@ -94,6 +111,7 @@ forward_values(void)
 	for (i = code.next; i != &code; i = i->next) {
 		switch (i->kind) {
 		case I_LOC:
+		case I_VAL:
 			continue;
 		case I_A:
 			/* not that of a jump: target() looks for it */
@@ -135,6 +153,7 @@ forward_values(void)
 				done = 1;
 			}
 			if ((i->dest & TO_M) && has && !i->vol) {
+				not_stored(i, a);
 				i->dest &= ~TO_M;
 				done = 1;
 			}
@@ -221,6 +240,38 @@ target(struct ins *jump)
 	return label_at[before(jump)->op.val];
 }
 
+/* Say after p that nothing is known about a variable. */
+static void
+forget(struct ins *p, int var)
+{
+	struct ins *i;
+
+	for (i = p->next; i->kind == I_VAL && i->what == V_KILL; i = i->next)
+		if (i->var == var)
+			return;
+	i = add_after(p, I_VAL);
+	i->var = var;
+	i->what = V_KILL;
+}
+
+/* The notes from i to `end` are no longer passed on one way to p. */
+static void
+forget_all(struct ins *i, struct ins *end, struct ins *p)
+{
+	for (; i != end && i != &code; i = i->next)
+		if (i->kind == I_VAL)
+			forget(p, i->var);
+}
+
+/* The notes from i to `end` are now passed on one more way. */
+static void
+kill_notes(struct ins *i, struct ins *end)
+{
+	for (; i != end && i != &code; i = i->next)
+		if (i->kind == I_VAL)
+			i->what = V_KILL;
+}
+
 static int
 final_target(int l)
 {
@@ -234,6 +285,7 @@ final_target(int l)
 		if (i->kind != I_A || i->op.kind != O_LABEL ||
 		    following(i)->jump != JMP || i->op.val == l)
 			break;
+		forget_all(label_at[l], following(i), label_at[i->op.val]);
 		l = i->op.val;
 	}
 	return l;
@@ -285,17 +337,19 @@ flow(void)
 		}
 		if ((is_jump(i) && i->jump == JMP) || i->kind == I_TABLE ||
 		    i->kind == I_RET) {
-			while ((p = i->next) != &code && p->kind != I_LABEL) {
+			for (p = i->next; p != &code && p->kind != I_LABEL;
+			    p = p->next) {
 				if (p->kind == I_LOC && following(p)->kind ==
 				    I_LABEL)
-					break;
-				del(p);
-				done = 1;
+					continue;
+				done |= p->kind != I_VAL;
+				p = del(p);
 			}
 		}
 		if (!is_jump(i))
 			continue;
 		if (goes_to_next(i)) {
+			kill_notes(i, target(i));
 			p = before(i);
 			del(i);
 			i = del(p);
@@ -310,6 +364,8 @@ flow(void)
 			for (t = following(q); t->kind == I_LABEL; t =
 			    following(t))
 				if (t == target(i)) {
+					forget_all(i, q, label_at[p->op.val]);
+					kill_notes(i, t);
 					before(i)->op.val = p->op.val;
 					i->jump = 7 - i->jump;
 					del(p);
@@ -344,12 +400,51 @@ same_ins(struct ins *p, struct ins *q)
 	return 0;
 }
 
+/*
+ * The instructions from l to q are now also used instead of those from s to i.
+ * What the notes say has to hold for both.
+ */
+static void
+merge_notes(struct ins *s, struct ins *i, struct ins *l, struct ins *q,
+    struct ins *start)
+{
+	struct ins *a = s, *b = l, *p;
+
+	for (;;) {
+		while (a != i && !(a->kind == I_VAL || a->var))
+			a = a->next;
+		while (b != q && !(b->kind == I_VAL || b->var))
+			b = b->next;
+		if (a == i || b == q)
+			break;
+		if (a->kind != b->kind || a->var != b->var ||
+		    a->what != b->what || a->n != b->n ||
+		    a->value[0] != b->value[0] || a->value[1] != b->value[1])
+			break;
+		a = a->next;
+		b = b->next;
+	}
+	if (a == i && b == q)
+		return;
+	for (p = s; p != i; p = p->next)
+		if (p->var)
+			forget(start, p->var);
+	for (p = l; p != q; p = p->next)
+		if (p->var) {
+			forget(start, p->var);
+			if (p->kind == I_VAL)
+				p->what = V_KILL;
+			else
+				p->var = 0;
+		}
+}
+
 /* Let a jump go to instructions before its target that equal those before it. */
 static int
 merge_tails(void)
 {
 	struct ins *i, *p, *q, *r, *s, *l;
-	int n, done = 0;
+	int n, k, done = 0;
 
 	find_labels();
 	for (i = code.next; i != &code; i = i->next) {
@@ -389,7 +484,11 @@ merge_tails(void)
 			}
 			if (l == NULL || n < 2 || l == q || l->kind != I_A)
 				continue;
+			for (s = p, k = 0; k < n; k++)
+				s = before(s);
+			r = l;
 			l = insert_label(l->prev);
+			merge_notes(s, i, r, q, l);
 			while (n--)
 				del(before(p));
 			p->op.val = l->op.val;
@@ -434,10 +533,16 @@ rotate(void)
 			continue;
 		after = insert_label(q)->op.val;
 		c = i;
-		for (q = following(t); ; q = following(q)) {
+		for (q = t->next; ; q = q->next) {
 			if (q->kind == I_LABEL)
 				continue;
 			c = add_after(c, q->kind);
+			c->var = q->var;
+			c->what = q->what;
+			c->n = q->n;
+			c->value[0] = q->value[0];
+			c->value[1] = q->value[1];
+			c->first = q->first;
 			c->op = q->op;
 			c->comp = q->comp;
 			c->dest = q->dest;
@@ -528,7 +633,7 @@ liveness(void)
 	for (i = code.next; i != &code; ) {
 		b = &blocks[nblocks];
 		b->first = i;
-		while (i->kind == I_LABEL || i->kind == I_LOC) {
+		while (i->kind == I_LABEL || IS_NOTE(i)) {
 			if (i->kind == I_LABEL)
 				block_of[i->op.val] = nblocks;
 			if (i->next == &code)
@@ -607,7 +712,7 @@ dead(void)
 				a_live = 0;
 				continue;
 			}
-			if (i->kind == I_LOC)
+			if (IS_NOTE(i))
 				continue;
 			if (i->kind != I_C) {
 				a_live = 0;
@@ -624,6 +729,8 @@ dead(void)
 				drop |= TO_M;
 			if (drop && !(i->vol && IS_MEM(i->comp) &&
 			    drop == i->dest)) {
+				if (drop & TO_M)
+					not_stored(i, NULL);
 				i->dest &= ~drop;
 				done = 1;
 				if (i->dest == 0 && !i->jump) {
@@ -671,6 +778,7 @@ join(void)
 			    j->comp == C_D && j->dest == TO_M &&
 			    !i->vol && !(IS_MEM(i->comp) && j->vol)) {
 				i->dest |= TO_M;
+				i->var = j->var;
 				i->vol = j->vol;
 				i->live_d = j->live_d;
 				del(j);

@@ -52,7 +52,18 @@ RUNTIME_SOURCES = {
 HELPER_VARIABLES = {"__hack_v_fa": 4, "__hack_v_fb": 4}
 
 
-def startup_code(static_end):
+def main_arguments(units):
+    """How many words of arguments main uses: they are 0, as nobody gives any."""
+    words = 0
+    for unit in units:
+        found = re.search(r"^\(main\)\n((?:\..*\n)*)", unit, re.M)
+        if found:
+            words = max([1, *map(int, re.findall(r"^\.lv \d+ s-(\d+)$",
+                                                found.group(1), re.M))]) - 1
+    return words
+
+
+def startup_code(static_end, arguments=0):
     stack_start = max(256, static_end)
     if stack_start + MIN_STACK_WORDS > GENERAL_RAM_END:
         raise ValueError(
@@ -68,7 +79,8 @@ def startup_code(static_end):
         )
     return (
         clear
-        + f"@{stack_start}\nD=A\n@SP\nM=D\n@LCL\nM=0\n@13\nM=0\n"
+        + "".join(f"@{stack_start + i}\nM=0\n" for i in range(arguments))
+        + f"@{stack_start + arguments}\nD=A\n@SP\nM=D\n@LCL\nM=0\n@13\nM=0\n"
     )
 
 
@@ -721,7 +733,8 @@ def share_returns(units, functions, initializers, shared):
                 text = split[number][2]
                 if words:
                     rest = ["@SP"] + ["M=M-1"] * (n - words)
-                    edits[number][k] = (k + 1 + n, rest if n > words else [])
+                    edits[number][k] = (k + 1 + n, [f".pop {words}"]
+                                        + (rest if n > words else []))
                 k += 1 + n if n else 0
                 if (text[k:k + 2] == ["@13", "D=M"]
                         and text[k + 2][:1] in "@("):
@@ -738,7 +751,16 @@ def share_returns(units, functions, initializers, shared):
     for (lines, at, _text), changes in zip(split, edits):
         code, position = [], 0
         for start, (end, instructions) in sorted(changes.items()):
-            code += lines[position:at[start]] + instructions
+            code += lines[position:at[start]]
+            if instructions and instructions[0].startswith(".pop "):
+                # The function has removed these: tell the debugger.
+                depth = next((line for line in reversed(code)
+                              if line.startswith(".sp ")), None)
+                popped = int(instructions[0].split()[1])
+                instructions = instructions[1:]
+                if depth:
+                    code.append(f".sp {int(depth.split()[1]) - popped}")
+            code += instructions
             position = at[end - 1] + 1
             code += [line for line in lines[at[start]:position]
                      if line.startswith(".")]
@@ -886,8 +908,8 @@ def assemble(assembly, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("sources", nargs="+", help="C source files")
-    parser.add_argument("-o", "--output", required=True, help="output file; its suffix selects the format:"
+    parser.add_argument("sources", nargs="+", help="C source files, and objects made with -c")
+    parser.add_argument("-o", "--output", help="output file; its suffix selects the format:"
                              " .elf with symbols and DWARF, .hex, .bin, .mem,"
                              " or else ROM text plus OUTPUT.map")
     parser.add_argument("-I", "--include", action="append", default=[],
@@ -895,7 +917,8 @@ def main():
     parser.add_argument("-D", "--define", action="append", default=[],
                         help="define a preprocessor macro")
     parser.add_argument("-c", "--compile-only", action="store_true",
-                        help="compile one source to an assembly object")
+                        help="only compile, to an object: assembly text, FILE.o"
+                             " unless -o tells")
     parser.add_argument("-O", dest="optimize", default="1",
                         metavar="N",
                         help="optimization level: 0, 1 (default; 2 is the same)"
@@ -914,20 +937,25 @@ def main():
     if not (PREPROCESSOR.is_file() and COMPILER.is_file()):
         parser.error(f"the compiler is not built; run make -C {ROOT}")
 
-    output = Path(args.output).resolve()
     all_vars = []
     all_initializers = []
     all_functions = {}
+    origin = {}
     units = []
     include_dirs = [str(Path(path).resolve()) for path in args.include]
     if args.compile_only:
-        if len(args.sources) != 1:
-            parser.error("-c accepts exactly one source file")
-        source = Path(args.sources[0]).resolve()
-        assembly = compile_unit(source, include_dirs, args.define, optimize,
-                                args.std, not args.no_warnings)
-        output.write_text(assembly)
+        if args.output and len(args.sources) != 1:
+            parser.error("-c with -o accepts exactly one source file")
+        for source_arg in args.sources:
+            source = Path(source_arg).resolve()
+            output = Path(args.output or source.with_suffix(".o").name)
+            output.write_text(compile_unit(
+                source, include_dirs, args.define, optimize, args.std,
+                not args.no_warnings))
         return 0
+    if not args.output:
+        parser.error("-o is required")
+    output = Path(args.output).resolve()
     for source_arg in args.sources:
         source = Path(source_arg).resolve()
         if source.suffix.lower() in (".o", ".hackobj", ".obj"):
@@ -936,6 +964,11 @@ def main():
             assembly = compile_unit(source, include_dirs, args.define, optimize,
                                 args.std, not args.no_warnings)
         var_decls, initializers, code, functions = collect_unit(assembly, source)
+        for name in [*functions, *(name for name, _size in var_decls)]:
+            if name in origin:
+                raise ValueError(f"'{name}' is defined in both {origin[name]}"
+                                 f" and {source_arg}")
+            origin[name] = source_arg
         all_vars.extend(var_decls)
         all_initializers.extend(initializers)
         all_functions.update(functions)
@@ -1010,7 +1043,7 @@ def main():
     all_vars, all_initializers, unpack = smallest_initializers(
         all_vars, all_initializers, args.optimize == "s")
     static_end = 16 + sum(size for _name, size in all_vars)
-    startup = startup_code(static_end)
+    startup = startup_code(static_end, main_arguments(units))
     declarations = "".join(
         f".var {symbol} {size}\n" for symbol, size in all_vars
     ) + "".join(

@@ -1,6 +1,7 @@
 import random
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -1662,15 +1663,16 @@ class CompilerTests(unittest.TestCase):
             "second = (unsigned int *)malloc(1U); "
             "if (!first || !second || first == second) return 276; "
             "first[0] = 123U; first[1] = 456U; "
-            "free(first); reused = (unsigned int *)malloc(1U); "
-            "if (reused != first || reused[0] != 123U) return 277; "
+            "second[0] = 789U; "
+            "free(first); reused = (unsigned int *)malloc(2U); "
+            "if (reused != first || second[0] != 789U) return 277; "
             "free(second); free(reused); free((void *)0); "
             "if (malloc(16000U) != (void *)0) return 278; "
             "return 0; }\n"
         )
         self.assertEqual(self.run_source(source), 0)
 
-    def test_runtime_allocator_does_not_reuse_blocks_overlapped_by_stack(self):
+    def test_runtime_allocator_gives_freed_room_back_to_the_stack(self):
         source = (
             "#include <libhack.h>\n"
             "unsigned int *allocate_deep(unsigned int depth) { "
@@ -1682,37 +1684,11 @@ class CompilerTests(unittest.TestCase):
             "int main(void) { void *block; unsigned int *deep; "
             "block = malloc(15000U); if (!block) return 296; "
             "free(block); deep = allocate_deep(20U); "
-            "if (deep != (unsigned int *)0) return 297; "
+            "if ((unsigned int)deep != 16383U) return 297; "
             "if (malloc(1U) == (void *)0) return 298; "
             "return 0; }\n"
         )
         self.assertEqual(self.run_source(source, max_cycles=3000000), 0)
-
-    def test_runtime_allocator_searches_fragmented_free_list(self):
-        source = (
-            "#include <libhack.h>\n"
-            "int main(void) { unsigned int *small; unsigned int *large; "
-            "unsigned int *other; unsigned int *reuse_large; "
-            "unsigned int *reuse_small; unsigned int *reuse_other; "
-            "small = (unsigned int *)malloc(2U); "
-            "large = (unsigned int *)malloc(8U); "
-            "other = (unsigned int *)malloc(3U); "
-            "if (!small || !large || !other) return 299; "
-            "free(large); free(small); "
-            "reuse_large = (unsigned int *)malloc(4U); "
-            "if (reuse_large != large) return 300; "
-            "reuse_small = (unsigned int *)malloc(2U); "
-            "if (reuse_small != small) return 301; "
-            "free(reuse_large); free(reuse_small); free(other); "
-            "reuse_other = (unsigned int *)malloc(3U); "
-            "if (reuse_other != other) return 302; "
-            "reuse_large = (unsigned int *)malloc(4U); "
-            "if (reuse_large != large) return 303; "
-            "reuse_small = (unsigned int *)malloc(2U); "
-            "if (reuse_small != small) return 304; "
-            "return 0; }\n"
-        )
-        self.assertEqual(self.run_source(source), 0)
 
     def test_runtime_string_helpers_are_selected_on_demand(self):
         work = ROOT / "toolchain" / "tests"
@@ -2020,6 +1996,77 @@ class CompilerTests(unittest.TestCase):
             "long f(long a) { int v = 15; "
             "return ((unsigned long)v << 1) ^ a; } "
             "int main(void) { return f(-3) == -29L ? 0 : 1; }\n", 0)
+
+    def test_random_allocations(self):
+        # Contents survive, everything merges again, and memory is reused.
+        source = """
+#include <libhack.h>
+#define N 24
+static unsigned int *at[N]; static unsigned int size[N]; static unsigned int seed = 7;
+static unsigned int next(void) { return seed = seed * 25173U + 13849U; }
+static int check(int i)
+{
+	unsigned int k;
+	for (k = 0; k < size[i]; k++)
+		if (at[i][k] != i * 256 + k) return 1;
+	return 0;
+}
+int main(void)
+{
+	int step, i; unsigned int k; void *all;
+	for (step = 0; step < 500; step++) {
+		i = (next() >> 4) % N;
+		if (at[i]) {
+			if (check(i)) return 1;
+			free(at[i]); at[i] = 0;
+			continue;
+		}
+		size[i] = (next() >> 5) % 60 + 1;
+		if (!(at[i] = malloc(size[i]))) return 2;
+		if ((unsigned int)at[i] + size[i] > 16384U) return 3;
+		/* some 24 blocks of 61 words, if holes are used again */
+		if ((unsigned int)at[i] < 16384U - 3000U) return 4;
+		for (k = 0; k < size[i]; k++) at[i][k] = i * 256 + k;
+	}
+	for (i = 0; i < N; i++) { if (at[i] && check(i)) return 5; free(at[i]); }
+	if (!(all = malloc(15000U))) return 6;
+	free(all);
+	at[0] = malloc(10U); at[1] = malloc(10U); at[2] = malloc(10U);
+	free(at[0]); all = malloc(4U); at[3] = malloc(5U);
+	if (malloc(65535U) || malloc(16000U)) return 7;
+	/* 10 words hold blocks of 4 and 5 */
+	return (all == at[0] + 6 && at[3] == at[0]) ? 0 : 8;
+}
+"""
+        for level in ("-O0", "-O1", "-Os"):
+            with self.subTest(level=level):
+                self.assertEqual(self.run_source(
+                    source, max_cycles=9000000, extra_args=[level]), 0)
+
+    def test_objects_and_duplicate_definitions(self):
+        driver = str(ROOT / "scripts" / "hack-cc")
+        with tempfile.TemporaryDirectory() as work:
+            def run(*arguments):
+                return subprocess.run([driver, *arguments], cwd=work,
+                                      capture_output=True, text=True)
+            Path(work, "a.c").write_text(
+                "int f(int); int main(void) { return f(2); }\n")
+            Path(work, "b.c").write_text(
+                "static int k = 20; int f(int x) { return x * k; }\n")
+            self.assertEqual(run("-c", "a.c", "b.c").returncode, 0)
+            self.assertEqual(run("a.o", "b.o", "-o", "p.hack").returncode, 0)
+            result = subprocess.run(
+                [str(EMULATOR), "-d", "R13", str(Path(work, "p.hack"))],
+                capture_output=True, text=True)
+            self.assertRegex(result.stdout, r"= +40\b")
+            self.assertIn("'f' is defined in both b.o and b.c",
+                          run("a.o", "b.o", "b.c", "-o", "p.hack").stderr)
+
+    def test_arguments_of_main_are_zero(self):
+        self.check_all_levels(
+            "int v[400]; int main(int argc, char **argv) { int i; "
+            "for (i = 0; i < 400; i++) v[i] = i + 1; "
+            "return argc == 0 && argv == 0 ? v[7] : 1; }\n", 8)
 
     def test_floating_type_sizes(self):
         self.check_all_levels(

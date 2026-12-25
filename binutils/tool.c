@@ -30,8 +30,18 @@ Format format_by_name(const char *name)
     return FMT_AUTO;
 }
 
+/* The objects of hack-cc -c are assembly text, which starts with a directive. */
+static void refuse_object(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    int c = f ? fgetc(f) : EOF;
+    if (f) fclose(f);
+    if (c == '.') die("%s: an object of hack-cc -c is assembly text; link it first", path);
+}
+
 ElfFile *open_elf(const char *path)
 {
+    refuse_object(path);
     char err[600];
     ElfFile *e = hackelf_open(path, err, sizeof err);
     if (!e) die("%s", err);
@@ -45,7 +55,10 @@ Program load_program(const char *path, Format format)
     if (!p.cpu) die("out of memory");
     int n = format == FMT_BINARY ? hack_load_binary_file(p.cpu, path, err, sizeof err)
                                  : hack_load_file(p.cpu, path, err, sizeof err);
-    if (n < 0) die("%s", err);
+    if (n < 0) {
+        refuse_object(path);
+        die("%s", err);
+    }
     if (hackelf_is(path)) {
         p.elf = open_elf(path);
         snprintf(map, sizeof map, "%s", path);
